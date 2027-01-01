@@ -261,8 +261,9 @@ func (u *UploadedWildcards) settleOthers(zone string, rows []store.HubWildcardRo
 	}
 }
 
-// refuse raises cert_row_refused for an active row whose chain the hub would never serve: it does not parse, or it does not verify to a public
-// root (p6-ops 5.5, "a row that SQL wrote past the writer is never served"). A row that is only for another zone, or has ended, is not that: it
+// refuse raises cert_row_refused for an active row whose chain the hub would never serve: it does not parse, it does not verify to a public
+// root, or it covers the zone with names a node refuses (p6-ops 5.5, "a row that SQL wrote past the writer is never served"). A chain stored in
+// a wrong order is not one of them: Choose builds the chain it returns from the verified path, so such a row is served put right. A row that is only for another zone, or has ended, is not that: it
 // is how a row looks after a zone moves or a certificate runs out, and the zone then falls back to the private CA by Choose. The alert is raised
 // the first time a run refuses the row and at most maxRefusedAlertsPerDay times a day; nothing ends it but an admin's ack. The params name the
 // certificate and the reason, never the chain.
@@ -282,6 +283,8 @@ func (u *UploadedWildcards) refuse(ctx context.Context, zone string, rows []stor
 			reason = "not_a_chain"
 		} else if _, err := certcheck.Check([]byte(r.ChainPEM), certcheck.Wildcard, certcheck.Scope{Zones: []string{zone}}, now, certcheck.Options{Roots: u.roots}); errors.Is(err, certcheck.ErrNotPublic) {
 			reason = "not_public"
+		} else if certcheck.NamesNotExact([]byte(r.ChainPEM), zone) {
+			reason = "names_not_exact" // stored before the check read the names as a node does; every node would refuse it
 		}
 		if reason == "" {
 			continue

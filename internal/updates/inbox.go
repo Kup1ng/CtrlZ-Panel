@@ -241,8 +241,18 @@ func (e *Engine) importInboxFile(ctx context.Context, root *os.Root, name string
 	case res.err != nil:
 		return "", res.err
 	case res.noSpace:
-		e.heldBack[name] = e.now().Add(noSpaceHold)
 		e.log.Warn("inbox file does not fit", logattr.Enum("code", CodeNoSpace))
+		if origin == OriginUpload {
+			// The page is waiting on the row. A file kept for a later try would leave it "being checked" for up to a day and then go
+			// with no word, so the upload ends here and the operator sends it again once there is room.
+			if err := e.finishUploads(ctx, sha, CodeNoSpace); err != nil {
+				return "", err
+			}
+			_ = root.Remove(name)
+			delete(e.heldBack, name)
+			return CodeNoSpace, nil
+		}
+		e.heldBack[name] = e.now().Add(noSpaceHold)
 		return CodeNoSpace, nil
 	}
 	final, done, err := e.afterImport(ctx, res, sha, origin)
@@ -282,7 +292,7 @@ func (e *Engine) originOf(ctx context.Context, sha []byte, name string) (Origin,
 }
 
 // finishUploads answers the upload rows of the page that this file belongs to: taken when it was read, failed with the code when it was
-// refused. An empty code with a file that did not fit leaves them received.
+// refused.
 func (e *Engine) finishUploads(ctx context.Context, sha []byte, code Code) error {
 	return e.db.Do(ctx, func(tx Tx) error {
 		rows, err := tx.BundleUploadsReceivedBySHA256(sha)

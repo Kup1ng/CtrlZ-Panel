@@ -55,6 +55,9 @@ func command(ctx context.Context, name string, args []string) (*exec.Cmd, error)
 		return exec.CommandContext(ctx, "netplan", args...), nil
 	case "dpkg-query":
 		return exec.CommandContext(ctx, "dpkg-query", args...), nil
+	case "sshd":
+		// sshd refuses to run unless its first argument is an absolute path.
+		return exec.CommandContext(ctx, "/usr/sbin/sshd", args...), nil
 	case "sh":
 		return exec.CommandContext(ctx, "sh", args...), nil
 	}

@@ -38,7 +38,10 @@ func TestOpsUploadRefusesWhatCannotFit(t *testing.T) {
 	if len(r.f.uploads) != 0 || len(r.inboxFiles()) != 0 {
 		t.Fatalf("a refusal left a row or a file: %v", r.inboxFiles())
 	}
-	// The same size with room for it and a tenth of the filesystem on top.
+	// Room for one copy is not enough: the import writes a second one while the file is still in the inbox.
+	r.s.d.diskSpace = func(string) (uint64, uint64, bool) { return 18 << 20, 100 << 20, true }
+	r.post("/bundle-uploads", gen.BundleUploadStart{SizeBytes: 5 << 20, Sha256: sha}).want(507, "no_space")
+	// The same size with room for both and a tenth of the filesystem on top.
 	r.s.d.diskSpace = func(string) (uint64, uint64, bool) { return 30 << 20, 100 << 20, true }
 	startUpload(r, 5<<20, sha)
 }

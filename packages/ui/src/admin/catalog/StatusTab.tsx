@@ -15,7 +15,9 @@ import {behindCount, isPersonOnly, nodeLag, type CatalogTab} from "./catalogPart
 import {Block, EmptyBox, Fact, QueryStates, StateChip, Surface, useTrackedRequest} from "./CatalogChrome.tsx";
 
 // p6-catalog 16.1, tab "Status": the current version and what it changed, the previous one, the nodes and the version each reports, Build now, Restore
-// previous and the restore of one source (6.5). For the three sources of 6.5's last row the restore says how many never-proxied names leave, and the
+// previous and the restore of one source (6.5). Restore previous is offered whenever there is a previous version, and its confirm lists what goes back
+// (`pair_sources`, judged by the server's own rule). With an empty list it says so and cannot be confirmed, because a button that is only off gives no
+// reason. For the three sources of 6.5's last row the restore says how many never-proxied names leave, and the
 // request names the accepted revision it replaces, so a revision that changed while the admin read is refused (`revision_state`) and not replaced
 // blindly. Every write is `admin-fresh` and goes through the confirm dialog's own wrapper. A 202 is followed by the note of the request.
 
@@ -34,7 +36,9 @@ export function StatusTab({onOpenTab}: {onOpenTab: (tab: CatalogTab) => void}) {
   const shown = pending ?? last;
   const status = query.data;
   const behind = status ? behindCount(status) : 0;
-  const pairSources = status?.restore_sources.filter((r) => !r.person_only) ?? [];
+  const pairSources = status?.pair_sources ?? [];
+  // The server answers `nothing_to_restore` to an empty pair, so the confirm stays off and the dialog says why.
+  const nothingGoesBack = shown?.kind === "pair" && pairSources.length === 0;
 
   return (
     <div className="flex flex-col gap-6" data-testid="catalog-status">
@@ -57,7 +61,7 @@ export function StatusTab({onOpenTab}: {onOpenTab: (tab: CatalogTab) => void}) {
               <Alert.Content className="min-w-0">
                 <Alert.Title>{t("status.failed.title", {version: status.failed.version})}</Alert.Title>
                 <Alert.Description>
-                  {t.has(`requestErrors.${status.failed.error}` as never) ? t(`requestErrors.${status.failed.error}` as never) : t("requestErrors.unknown")} <Tech className="text-xs">{status.failed.error}</Tech>
+                  {t.has(`buildErrors.${status.failed.error}` as never) ? t(`buildErrors.${status.failed.error}` as never) : t("buildErrors.unknown")} <Tech className="text-xs">{status.failed.error}</Tech>
                 </Alert.Description>
               </Alert.Content>
             </Alert>
@@ -94,7 +98,7 @@ export function StatusTab({onOpenTab}: {onOpenTab: (tab: CatalogTab) => void}) {
                     <Icon name="more" className="size-4" />
                     {t("status.rebuild.open")}
                   </Button>
-                  <Button size="sm" variant="tertiary" isDisabled={status.building || !status.previous || status.restore_sources.length === 0} onPress={() => setPending({kind: "pair"})} data-testid="status-restore">
+                  <Button size="sm" variant="tertiary" isDisabled={status.building || !status.previous} onPress={() => setPending({kind: "pair"})} data-testid="status-restore">
                     <Icon name="move" className="size-4" />
                     {t("status.restore.open")}
                   </Button>
@@ -180,6 +184,7 @@ export function StatusTab({onOpenTab}: {onOpenTab: (tab: CatalogTab) => void}) {
         title={shown?.kind === "rebuild" ? t("status.rebuild.title") : shown?.kind === "source" ? t("status.restoreSources.title") : t("status.restore.title")}
         confirmLabel={shown?.kind === "rebuild" ? t("status.rebuild.confirm") : t("status.restore.confirm")}
         testId="status-confirm"
+        blocked={nothingGoesBack}
         run={async () => {
           if (!pending) return;
           const accepted =
@@ -195,16 +200,24 @@ export function StatusTab({onOpenTab}: {onOpenTab: (tab: CatalogTab) => void}) {
         {shown?.kind === "rebuild" ? <p className="text-sm">{t("status.rebuild.text")}</p> : null}
         {shown?.kind === "pair" ? (
           <>
-            <p className="text-sm" data-testid="restore-effect">
-              {t("status.restore.text", {version: status?.previous?.version ?? 0})}
-            </p>
-            <ul className="flex flex-wrap gap-2">
-              {pairSources.map((r) => (
-                <li key={r.source}>
-                  <Tech className="bg-default rounded-(--radius-field) px-2 py-0.5 text-xs">{r.source}</Tech>
-                </li>
-              ))}
-            </ul>
+            {nothingGoesBack ? (
+              <p className="text-sm" data-testid="restore-nothing">
+                {t("status.restore.nothing", {version: status?.previous?.version ?? 0})}
+              </p>
+            ) : (
+              <>
+                <p className="text-sm" data-testid="restore-effect">
+                  {t("status.restore.text", {version: status?.previous?.version ?? 0})}
+                </p>
+                <ul className="flex flex-wrap gap-2" data-testid="restore-list">
+                  {pairSources.map((source) => (
+                    <li key={source}>
+                      <Tech className="bg-default rounded-(--radius-field) px-2 py-0.5 text-xs">{source}</Tech>
+                    </li>
+                  ))}
+                </ul>
+              </>
+            )}
             {status?.restore_sources.some((r) => r.person_only) ? <p className="text-muted text-sm">{t("status.restore.personOnly")}</p> : null}
           </>
         ) : null}

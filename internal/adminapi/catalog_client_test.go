@@ -2,6 +2,7 @@ package adminapi
 
 import (
 	"context"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"net/netip"
@@ -236,9 +237,11 @@ func TestCatalogRebuildAndRestore(t *testing.T) {
 	r.c.versions = []store.CatalogVersion{
 		{Version: 12, State: "current", Trigger: "schedule", Report: []byte(`{"services": {"held": [
 			{"slug": "netflix", "reason": "growth", "old": 10, "new": 40, "rows_sha256": "` + strings.Repeat("a", 64) + `"},
-			{"slug": "big", "reason": "limit", "old": 10, "new": 3000, "rows_sha256": "` + strings.Repeat("b", 64) + `"}]}}`)},
-		{Version: 11, State: "previous", Trigger: "schedule"},
+			{"slug": "big", "reason": "limit", "old": 10, "new": 3000, "rows_sha256": "` + strings.Repeat("b", 64) + `"}]}}`), Inputs: sourceInputs("oisd/big", "bb")},
+		{Version: 11, State: "previous", Trigger: "schedule", Inputs: sourceInputs("oisd/big", "aa")},
 	}
+	r.c.sources = append(r.c.sources, store.CatalogSource{ID: "oisd/big", Class: "filters", Enabled: true, State: "ok"})
+	r.shaRevision("oisd/big", "previous", "aa")
 	var acc gen.CatalogAccepted
 	r.post("/catalog/versions:rebuild", map[string]any{}).want(202, "").into(&acc)
 	r.post("/catalog/versions:rebuild", map[string]any{}).want(409, "request_running")
@@ -259,7 +262,7 @@ func TestCatalogRebuildAndRestore(t *testing.T) {
 	r.finish(acc.RequestId)
 	r.post("/catalog/versions:rebuild", take("netflix", strings.Repeat("a", 64))).want(202, "")
 
-	// Restore: the previous version exists, so a plain restore is queued.
+	// Restore: the previous version used another revision of a source that can go back to it, so a plain restore is queued.
 	r.post("/catalog/versions:restore", map[string]any{}).want(202, "")
 	r.post("/catalog/versions:restore", map[string]any{}).want(409, "request_running")
 
@@ -283,6 +286,79 @@ func TestCatalogRebuildAndRestore(t *testing.T) {
 	r.post("/catalog/versions:restore", map[string]any{}).want(409, "nothing_to_restore")
 }
 
+// A restore the worker would end `nothing_to_restore` is refused at the request. Each case fails with 202 when its check is removed: the empty pair
+// check, the class check of one source (a geoip revision would be flipped under the geoip importer's feet) and the switched-off check.
+func TestCatalogRestoreRefusesWhatTheWorkerWouldNotDo(t *testing.T) {
+	r := newCatRig(t)
+	r.seedSources()
+	r.c.sources = append(r.c.sources, store.CatalogSource{ID: "dbip", Class: "geoip", Enabled: true, State: "ok"},
+		store.CatalogSource{ID: "oisd/big", Class: "filters", Enabled: false, State: "off"})
+	// The two versions differ only in the base, which only a person puts back, so a restore of the pair has nothing to do.
+	r.c.versions = []store.CatalogVersion{
+		{Version: 2, State: "current", Trigger: "schedule", Inputs: sourceInputs("base", "bb")},
+		{Version: 1, State: "previous", Trigger: "schedule", Inputs: sourceInputs("base", "aa")},
+	}
+	r.shaRevision("base", "previous", "aa")
+	r.post("/catalog/versions:restore", map[string]any{}).want(409, "nothing_to_restore")
+	for _, id := range []string{"dbip", "oisd/big"} {
+		r.shaRevision(id, "accepted", "cc")
+		r.shaRevision(id, "previous", "dd")
+		r.post("/catalog/versions:restore", map[string]any{"source": id}).want(409, "nothing_to_restore")
+	}
+	if len(r.c.queued) != 0 {
+		t.Fatalf("queued: %d", len(r.c.queued))
+	}
+	var st gen.CatalogStatus
+	r.get("/catalog/status").want(200, "").into(&st)
+	if st.Previous == nil || len(st.PairSources) != 0 {
+		t.Fatalf("a previous version with nothing to put back: %+v %v", st.Previous, st.PairSources)
+	}
+}
+
+// The status says a restore is owed by the worker's own rule (6.5). It fails when restore_owed stays null, when a restore that is already built is
+// still called owed, and when the report of a crashed restore is not read (the heads carry none), which would hide the retry that is still owed.
+func TestCatalogStatusSaysARestoreIsOwed(t *testing.T) {
+	r := newCatRig(t)
+	at := r.now.Add(-time.Hour)
+	released := store.CatalogVersion{Version: 2, State: "failed", Trigger: "schedule", ReleasedAt: &at, RetiredAt: &at, Report: []byte(`{"no_redirect": {"added": {"Count": 7}}}`)}
+	current := store.CatalogVersion{Version: 1, State: "current", Trigger: "schedule", ReleasedAt: &at}
+	status := func(vs ...store.CatalogVersion) gen.CatalogStatus {
+		t.Helper()
+		r.c.versions = vs
+		var st gen.CatalogStatus
+		r.get("/catalog/status").want(200, "").into(&st)
+		return st
+	}
+	st := status(current, released)
+	if st.RestoreOwed == nil || st.RestoreOwed.NeverProxiedMissing != 7 || st.Failed == nil || st.Failed.Error != "node_refused" {
+		t.Fatalf("after a compensation: owed %+v failed %+v", st.RestoreOwed, st.Failed)
+	}
+	restore := store.CatalogVersion{Version: 3, State: "failed", Trigger: "restore", Report: []byte(`{"crashed": true, "crashes": 1}`)}
+	if st = status(current, released, restore); st.RestoreOwed == nil || st.Failed == nil || st.Failed.Error != "crashed" {
+		t.Fatalf("after a restore that crashed once: owed %+v failed %+v", st.RestoreOwed, st.Failed)
+	}
+	restore.Report = []byte(`{}`)
+	if st = status(current, released, restore); st.RestoreOwed != nil {
+		t.Fatalf("after a restore the gate refused: %+v", st.RestoreOwed)
+	}
+}
+
+// sourceInputs is catalog_versions.inputs of a build that used one source, at the revision shaRevision(source, …, sum) writes.
+func sourceInputs(source, sum string) []byte {
+	return []byte(`{"sources": {"` + source + `": "` + sum + `"}}`)
+}
+
+func (r *catRig) shaRevision(source, state, sum string) {
+	r.t.Helper()
+	sha, err := hex.DecodeString(sum)
+	if err != nil {
+		r.t.Fatal(err)
+	}
+	rev := r.revision(source, state, `{"entries": 1}`, "")
+	rev.SHA256 = sha
+	r.c.revisions[rev.ID.String()] = rev
+}
+
 func TestCatalogStatusAndVersions(t *testing.T) {
 	r := newCatRig(t)
 	built := r.now.Add(-time.Hour)
@@ -293,8 +369,8 @@ func TestCatalogStatusAndVersions(t *testing.T) {
 			"services": {"drops": {"denylist": {"Count": 9}}}}`, entries, services))
 	}
 	r.c.versions = []store.CatalogVersion{
-		{Version: 3, State: "current", Trigger: "admin", BuiltAt: &built, ReleasedAt: &built, Report: rep(150, 12), Inputs: []byte(`{"sources": {"base": "r2", "hagezi/light": "r9"}}`)},
-		{Version: 2, State: "previous", Trigger: "schedule", Report: rep(100, 10), Inputs: []byte(`{"sources": {"base": "r2", "hagezi/light": "r8"}}`)},
+		{Version: 3, State: "current", Trigger: "admin", BuiltAt: &built, ReleasedAt: &built, Report: rep(150, 12), Inputs: []byte(`{"sources": {"base": "f2", "hagezi/light": "f9"}}`)},
+		{Version: 2, State: "previous", Trigger: "schedule", Report: rep(100, 10), Inputs: []byte(`{"sources": {"base": "f2", "hagezi/light": "f8"}}`)},
 		{Version: 1, State: "retired", Trigger: "fixture", Report: rep(90, 9)},
 		{Version: 4, State: "failed", Trigger: "schedule", CreatedAt: built},
 	}
@@ -306,6 +382,8 @@ func TestCatalogStatusAndVersions(t *testing.T) {
 	r.revision("base", "accepted", `{"entries": 3}`, "")
 	prev := r.revision("base", "previous", `{"entries": 2, "leaves": 12}`, "")
 	_ = prev
+	r.seedSources()
+	r.shaRevision("hagezi/light", "previous", "f8")
 
 	var st gen.CatalogStatus
 	r.get("/catalog/status").want(200, "").into(&st)
@@ -321,6 +399,11 @@ func TestCatalogStatusAndVersions(t *testing.T) {
 	}
 	if len(st.RestoreSources) != 1 || st.RestoreSources[0].Leaves == nil || *st.RestoreSources[0].Leaves != 12 {
 		t.Fatalf("restore sources: %+v", st.RestoreSources)
+	}
+	// What "Restore previous" puts back is its own list: restore_sources holds only what a person returns one at a time. And the failed version says
+	// why it failed, not the word of a request.
+	if len(st.PairSources) != 1 || st.PairSources[0] != "hagezi/light" || st.Failed.Error != "gate_refused" {
+		t.Fatalf("pair sources %v, failure %+v", st.PairSources, st.Failed)
 	}
 
 	var page gen.CatalogVersionPage
@@ -1102,9 +1185,11 @@ func TestCatalogStatusAndRestoreFindVersionsByStateNotByWindow(t *testing.T) {
 	r := newCatRig(t)
 	built := r.now.Add(-time.Hour)
 	r.c.versions = []store.CatalogVersion{
-		{Version: 1, State: "previous", Trigger: "schedule", Report: []byte(`{}`)},
-		{Version: 2, State: "current", Trigger: "schedule", BuiltAt: &built, ReleasedAt: &built, Report: []byte(`{}`)},
+		{Version: 1, State: "previous", Trigger: "schedule", Report: []byte(`{}`), Inputs: sourceInputs("oisd/big", "aa")},
+		{Version: 2, State: "current", Trigger: "schedule", BuiltAt: &built, ReleasedAt: &built, Report: []byte(`{}`), Inputs: sourceInputs("oisd/big", "bb")},
 	}
+	r.c.sources = []store.CatalogSource{{ID: "oisd/big", Class: "filters", Enabled: true, State: "ok"}}
+	r.shaRevision("oisd/big", "previous", "aa")
 	for v := int64(3); v < 153; v++ {
 		r.c.versions = append(r.c.versions, store.CatalogVersion{Version: v, State: "failed", Trigger: "schedule", CreatedAt: built})
 	}

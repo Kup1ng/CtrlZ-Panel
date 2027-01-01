@@ -3,6 +3,7 @@ package store_test
 import (
 	"context"
 	"fmt"
+	"slices"
 	"testing"
 	"time"
 
@@ -230,17 +231,24 @@ func TestP6RequestSettleReplacesOnlyTheClaimedAnswer(t *testing.T) {
 		if err != nil || !found || r.ID != id {
 			return fmt.Errorf("next %+v %v %v", r, found, err)
 		}
-		if ok, err := g.BundleRequestDone(id, at, "import_failed"); err != nil || !ok {
+		if ok, err := g.BundleRequestDone(id, at, store.RollbackRunning); err != nil || !ok {
 			return fmt.Errorf("claim: %v %v", ok, err)
+		}
+		// Only the claimed rollback is one that runs: not the open one beside it.
+		if ids, err := g.BundleRollbacksRunning(8); err != nil || !slices.Equal(ids, []uuid.UUID{id}) {
+			return fmt.Errorf("running rollbacks %v (%v), want the claimed one", ids, err)
 		}
 		if ok, err := g.BundleRequestSettle(id, "held", "ok"); err != nil || ok {
 			return fmt.Errorf("settled from another result: %v %v", ok, err)
 		}
-		if ok, err := g.BundleRequestSettle(id, "import_failed", "ok"); err != nil || !ok {
+		if ok, err := g.BundleRequestSettle(id, store.RollbackRunning, "ok"); err != nil || !ok {
 			return fmt.Errorf("settle: %v %v", ok, err)
 		}
-		if ok, err := g.BundleRequestSettle(id, "import_failed", "bundle_state"); err != nil || ok {
+		if ok, err := g.BundleRequestSettle(id, store.RollbackRunning, "bundle_state"); err != nil || ok {
 			return fmt.Errorf("a settled request was settled again: %v %v", ok, err)
+		}
+		if ids, err := g.BundleRollbacksRunning(8); err != nil || len(ids) != 0 {
+			return fmt.Errorf("running rollbacks %v (%v) after the answer, want none", ids, err)
 		}
 		// The other request is still the next one, answered or not by anybody else.
 		if r, found, err := g.BundleRequestNext(); err != nil || !found || r.ID != open {
@@ -252,4 +260,51 @@ func TestP6RequestSettleReplacesOnlyTheClaimedAnswer(t *testing.T) {
 	if err := db.Scan(ctx, `SELECT result_code FROM ctrlz.bundle_requests WHERE id = $1`, []any{id}, &got); err != nil || got != "ok" {
 		t.Fatalf("stored result %q (%v), want ok", got, err)
 	}
+}
+
+// BundleRollbacksNewest is what GET /updates reads to say that a rollback did not go back (6.2 item 5), so it runs as the admin role: one row
+// a kind, the newest, open ones included, and no request of another action. It fails when an older answer of a kind hides the newest one, when
+// an activation or a fetch is read as a rollback, or when the admin role may not read the columns.
+func TestP6RollbacksNewestIsOneRowAKind(t *testing.T) {
+	ctx, db := p6Setup(t)
+	admin := db.Store(ctx, t, store.RoleAdmin)
+	worker := db.Store(ctx, t, store.RoleWorker)
+	op := uuid.MustParse(p6Operator)
+	ask := func(r store.BundleRequest) (id uuid.UUID) {
+		t.Helper()
+		global(t, ctx, admin, func(g store.GlobalTx) (err error) {
+			r.CreatedBy = op
+			id, err = g.BundleRequestCreate(r)
+			return err
+		})
+		return id
+	}
+	old := ask(store.BundleRequest{Action: "rollback", Kind: "geoip", Version: 3})
+	newest := ask(store.BundleRequest{Action: "rollback", Kind: "geoip", Version: 4})
+	filters := ask(store.BundleRequest{Action: "rollback", Kind: "filters", Version: 5})
+	ask(store.BundleRequest{Action: "activate", Kind: "node", Version: 6})
+	ask(store.BundleRequest{Action: "fetch", Class: "geoip"})
+	at := time.Now().UTC().Truncate(time.Microsecond)
+	global(t, ctx, worker, func(g store.GlobalTx) error {
+		for id, code := range map[uuid.UUID]string{old: "files_missing", newest: "root_expired"} {
+			if ok, err := g.BundleRequestDone(id, at, code); err != nil || !ok {
+				return fmt.Errorf("answer: %v %v", ok, err)
+			}
+		}
+		return nil
+	})
+	global(t, ctx, admin, func(g store.GlobalTx) error {
+		got, err := g.BundleRollbacksNewest()
+		if err != nil || len(got) != 2 {
+			return fmt.Errorf("rows %+v: %v", got, err)
+		}
+		byKind := map[string]store.BundleRequest{got[0].Kind: got[0], got[1].Kind: got[1]}
+		if r := byKind["geoip"]; r.ID != newest || r.ResultCode != "root_expired" || r.DoneAt == nil || !r.DoneAt.Equal(at) {
+			return fmt.Errorf("geoip %+v, want the newest and its answer", r)
+		}
+		if r := byKind["filters"]; r.ID != filters || r.DoneAt != nil {
+			return fmt.Errorf("filters %+v, want the open request", r)
+		}
+		return nil
+	})
 }

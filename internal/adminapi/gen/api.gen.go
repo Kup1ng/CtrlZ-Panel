@@ -4198,12 +4198,19 @@ type CatalogStatus struct {
 		Error   string    `json:"error"`
 		Version int64     `json:"version"`
 	} `json:"failed"`
-	HeldCount   CatalogCount           `json:"held_count"`
-	Nodes       []CatalogNodeVersion   `json:"nodes"`
+	HeldCount CatalogCount         `json:"held_count"`
+	Nodes     []CatalogNodeVersion `json:"nodes"`
+
+	// PairSources What `POST /catalog/versions:restore` without a source would put back: the sources whose revision differs between the previous and the
+	// current version and can still be returned to. Empty when there is no previous version or nothing would change; that request is then
+	// answered 409 `nothing_to_restore`. The sources a person decides are never in it.
+	PairSources []CatalogSourceId      `json:"pair_sources"`
 	Previous    *CatalogVersionSummary `json:"previous"`
 	RestoreOwed *struct {
 		NeverProxiedMissing CatalogCount `json:"never_proxied_missing"`
 	} `json:"restore_owed"`
+
+	// RestoreSources The sources that only a person puts back, one at a time, and that have a revision to go back to.
 	RestoreSources []CatalogRestoreSource `json:"restore_sources"`
 }
 
@@ -5563,7 +5570,16 @@ type UpdateRow struct {
 	NextTryAt        *time.Time      `json:"next_try_at,omitempty"`
 	Online           bool            `json:"online"`
 	Path             UpdateRowPath   `json:"path"`
-	State            UpdateRowState  `json:"state"`
+
+	// RollbackError The answer of the newest `:rollback` of the class when it did not go back, or did not finish (p6-ops 6.2 item 5). Absent when none was
+	// asked in the last 30 days, when it went back, while it waits or runs, or when newer content of the class has gone into use since. A
+	// signing again of the same content is no newer content.
+	RollbackError *string `json:"rollback_error,omitempty"`
+
+	// RollbackRunning True while the newest `:rollback` of the class waits for the worker or runs (p6-ops 6.2 item 5). Absent otherwise. `rollback_error` is
+	// absent while it is true.
+	RollbackRunning *bool          `json:"rollback_running,omitempty"`
+	State           UpdateRowState `json:"state"`
 }
 
 // UpdateRowPath defines model for UpdateRow.Path.

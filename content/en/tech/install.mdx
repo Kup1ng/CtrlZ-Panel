@@ -6,6 +6,7 @@ This page puts the panel on one server. It uses only the files of the release an
 
 - A server with Ubuntu 24.04 (amd64), systemd as process 1, 2 CPUs, 5.5 GiB of memory and 40 GiB of free disk. A server sold as 6 GB has enough; how much memory it has decides its size below.
 - These ports free: TCP 80, 443, 9443 and 4460, and UDP 123.
+- SSH on port 22 and no other port. The firewall of the panel opens TCP 22 alone for SSH, so a login on another port would be refused after the install. The install reads where `sshd` listens (`ssh.socket` on Ubuntu 24.04, else `sshd -T`) and refuses another port, or a second one beside 22, before it changes anything. Where `ssh.socket` listens it reads the configuration (`sshd -T`) too and refuses a port named there, because the socket takes it at the next `daemon-reload` or reboot. A port on a loopback address alone does not count. To move SSH back, set `Port 22` as the only port in the configuration of `sshd`, run `sudo systemctl daemon-reload` and `sudo systemctl restart ssh.socket` (or `sudo systemctl restart ssh`), and sign in once on port 22. If the configuration cannot be read, the install says so and goes on as if 22 were the only port.
 - No Docker from another source. The release brings its own, so the install refuses `docker.io`, `podman-docker`, `containerd`, `runc` and an `/etc/docker/daemon.json` that is not ours.
 - A correct clock. The install refuses a clock that is earlier than the day the release was made.
 - Two names, one for the panel and one for the admin app (`--panel-host` and `--admin-host` below). Before you sign in, each needs a DNS record that points at this server: an A record, and an AAAA record if you use IPv6. The server answers these names, not its IP address.
@@ -52,7 +53,7 @@ This makes `policy_key` and `catalog_key` in `/srv/ctrlz/secrets`. A key that is
 
 ## Check \{#check\}
 
-`--check` reads only. It runs every refusal of the install and changes nothing.
+`--check` reads only. It runs every refusal of the install, the one for the SSH port among them, and changes nothing.
 
 ```
 sudo sh server.sh panel install --check --root-hash <sha256 of root.json> --root root.json panel-<version>.ctrlz
@@ -78,15 +79,15 @@ sudo sh server.sh panel install \
 | `--root` | The root file. The default is `./root.json`. |
 | `--hub-host` | Required, except with `--check` or `--restore`. A comma list of the addresses or names that the nodes reach the hub by. |
 | `--panel-host`, `--admin-host` | The host of the panel and the host of the admin app. Left out, the values of `/etc/ctrlz/compose.env` are used. On a new server those are `panel.localhost` and `admin.localhost`, which open only on the server itself, so give both. |
-| `--profile` | `mini`, `small` or `standard`. Left out, the memory of the server decides. It may name a smaller profile than the memory allows, never a larger one. A server that has a `compose.env` keeps the profile written there. |
-| `--ntp` | A comma list of time sources. Left out, the server has none of its own. |
+| `--profile` | `mini`, `small` or `standard`. Left out, the memory of the server decides. It may name a smaller profile than the memory allows, never a larger one. A server that has a `compose.env` keeps the profile written there, and a `--profile` that names another one is refused. |
+| `--ntp` | A comma list of time sources. Left out on a new server, it has none of its own. Left out when you install again, the sources of the earlier install are kept. `--ntp none` removes them. |
 | `--admin-username` | The username of the first admin: 1 to 64 characters, with no spaces and no control characters. Left out (or empty), the install asks for it on standard input, repeats what it took, and refuses a name that is not valid before step 1. The name is not a secret. |
 
 Claim links are served on `verify.<domain>`: the `--panel-host` name without a leading `panel.` label (`panel.example.com` gives `verify.example.com`). Give it an A record to the panel server and no AAAA record. `--admin-host` cannot be that name.
 
 ## The seven steps \{#steps\}
 
-The install is safe to run again: each step checks its own result, so a run that stopped can be started again.
+The install is safe to run again: each step checks its own result, so a run that stopped can be started again. A second run with the same release leaves a running panel up. It replaces only the files of the release folder that differ from the release file, and makes again only the containers that use such a file. An upgrade does not write the file of the time service, so the time sources stay through it too.
 
 <Steps>
 
@@ -107,7 +108,7 @@ The install ends with code 0 when it worked. When it stops, it prints why and en
 | Code | Reason |
 |---|---|
 | 1 | `server.sh` stopped before it ran the tool (not root, not Ubuntu 24.04, not amd64, no `ctrlz-host` file, or a hash that does not match), or the root file could not be read, or a step failed. The last lines say which. |
-| 2 | The command line is wrong (no `--root-hash` or no `--hub-host`, for one), or there is no valid name for the first admin. |
+| 2 | The command line is wrong (no `--root-hash` or no `--hub-host`, for one, or `--ntp none` beside a time source), or there is no valid name for the first admin. |
 | 20, 21, 22 | Not root, not Ubuntu 24.04, not amd64, when you run the tool itself. Through `server.sh` the same three end with 1. |
 | 23 | systemd is not process 1. |
 | 24 | `root.json` does not have the hash you gave, or it is older than the installed root. |
@@ -119,9 +120,11 @@ The install ends with code 0 when it worked. When it stops, it prints why and en
 | 33, 34, 35 | A Docker from another source, an `/etc/docker/daemon.json` that is not ours, or a Compose subnet in use. |
 | 30 | A restore is open on this server. Finish it first. See [Restore](/docs/tech/restore). |
 | 36 | Step 6 found no node bundle. Steps 1 to 5 are done and the first admin was not made. |
+| 37 | `sshd` listens on a port other than 22, or its configuration names one. Nothing was changed. Make 22 the only SSH port, as under [What you need](#requirements). |
+| 38 | `--profile` names another profile than the `compose.env` of this server holds, so it would not be applied. Run again without `--profile`. |
 | 31 | Another command of the tool holds the lock. The message names it. |
 
-On a server that already has `/opt/ctrlz/current`, the disk, port and subnet checks are skipped, since they would meet our own services.
+On a server that already has `/opt/ctrlz/current`, the disk, port and subnet checks are skipped, since they would meet our own services. The check of the SSH port is not skipped.
 
 After code 36 the panel runs, but it has no admin and no password file, so nobody can sign in. Read the lines that step 6 printed. If the release brought no node bundle, take one in with `sudo ctrlz bundle import FILE`. Then run the same install command again.
 

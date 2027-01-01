@@ -233,6 +233,16 @@ func (t *fakeTx) BundleRequestDone(id uuid.UUID, at time.Time, code string) (boo
 	return false, nil
 }
 
+func (t *fakeTx) BundleRollbacksRunning(limit int) ([]uuid.UUID, error) {
+	var out []uuid.UUID
+	for _, r := range t.requests {
+		if r.Action == "rollback" && r.DoneAt != nil && r.ResultCode == store.RollbackRunning && len(out) < limit {
+			out = append(out, r.ID)
+		}
+	}
+	return out, nil
+}
+
 func (t *fakeTx) BundleRequestSettle(id uuid.UUID, from, to string) (bool, error) {
 	if t.failSettle != nil {
 		return false, t.failSettle

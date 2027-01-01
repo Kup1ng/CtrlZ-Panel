@@ -574,3 +574,21 @@ func TestARefusedPanelSignedBundleDoesNotRaiseTheRollbackMark(t *testing.T) {
 		t.Fatalf("row %+v (%v): want the offline bundle staged", b, ok)
 	}
 }
+
+// An upload that does not fit is finished, because the console follows its row. It fails when the row stays `received` (the dialog then says
+// "being checked" for ever) and when the file stays in the inbox, where a later pass would import what the operator was told had failed.
+func TestAnUploadThatDoesNotFitEndsNoSpace(t *testing.T) {
+	k := newKit(t, nil)
+	a := k.archive(signv1.Kind_KIND_NODE, 202612041200, map[string]string{"f": string(make([]byte, 20000))}, 0, 1)
+	k.put(a)
+	up := store.BundleUpload{ID: uuid.New(), SHA256: sum(a), State: "received"}
+	k.db.uploads = append(k.db.uploads, up)
+	k.total, k.free = 100_000, 14_000
+	k.tick()
+	if got := k.db.uploads[len(k.db.uploads)-1]; got.State != "failed" || got.ErrorCode != string(updates.CodeNoSpace) {
+		t.Fatalf("upload row %s %q, want failed no_space", got.State, got.ErrorCode)
+	}
+	if n := k.inboxNames(); len(n) != 0 {
+		t.Fatalf("the inbox still holds %v", n)
+	}
+}

@@ -10,6 +10,8 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/Kup1ng/CtrlZ-Panel/internal/catalog/rules"
+	"github.com/Kup1ng/CtrlZ-Panel/internal/catalog/source"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/store"
 )
 
@@ -156,102 +158,38 @@ type restoreRev struct {
 	bad    *store.CatalogRevision // the accepted revision it replaces, nil when none is accepted
 }
 
-// The three sources a restore never puts back by itself (6.5, last row): the base and the two import sources, where only a person decides.
-func personOnly(id string) bool {
-	return id == sourceBase || id == sourceBootmortis || id == sourceCategoryIR
-}
-
-// restorable computes the sources of the pair that can go back. A source goes back only to a revision that is not `rejected` and has its files (a base:
-// its body); a source that is off stays as it is. That is checked before any row changes (6.5).
+// restorable computes the sources of the pair that can go back: those the rows allow (rules.PairReturns, which the admin page shows as well) that still
+// have their files (a base: its body). That is checked before any row changes (6.5).
 func (c *Catalog) restorable(ctx context.Context, good, bad store.CatalogVersion) ([]restoreRev, error) {
-	gd, bd := docOf(good), docOf(bad)
-	var out []restoreRev
-	ids := make([]string, 0, len(bd.Sources))
-	for id := range bd.Sources {
-		ids = append(ids, id)
-	}
-	slices.Sort(ids)
-	var revsBySource map[string][]store.CatalogRevision
-	if err := c.do(ctx, func(tx Tx) error {
-		revsBySource = map[string][]store.CatalogRevision{}
-		for _, id := range ids {
-			if personOnly(id) || gd.Sources[id] == bd.Sources[id] || gd.Sources[id] == "" {
-				continue
-			}
-			// A source that is off stays as it is (6.5).
-			if row, found, err := tx.CatalogSourceGet(id); err != nil {
-				return err
-			} else if !found || !row.Enabled {
-				continue
-			}
-			rs, err := tx.CatalogRevisionsOf(id, 50)
-			if err != nil {
-				return err
-			}
-			revsBySource[id] = rs
-		}
-		return nil
+	var rows []rules.Return
+	if err := c.do(ctx, func(tx Tx) (err error) {
+		rows, err = rules.PairReturns(tx, good.Inputs, bad.Inputs)
+		return err
 	}); err != nil {
 		return nil, err
 	}
-	for _, id := range ids {
-		rs, ok := revsBySource[id]
-		if !ok {
+	var out []restoreRev
+	for _, r := range rows {
+		src, ok := c.cfg.Reg.Get(r.Source)
+		if !ok || !c.hasFiles(src, r.Good.SHA256) {
 			continue
 		}
-		src, ok := c.cfg.Reg.Get(id)
-		if !ok {
-			continue
-		}
-		want, err := hex.DecodeString(gd.Sources[id])
-		if err != nil {
-			continue
-		}
-		var target *store.CatalogRevision
-		var acc *store.CatalogRevision
-		for i := range rs {
-			if bytes.Equal(rs[i].SHA256, want) {
-				target = &rs[i]
-			}
-			if rs[i].State == revAccepted {
-				acc = &rs[i]
-			}
-		}
-		if target == nil || target.State == revRejected || !c.hasFiles(src, target.SHA256) {
-			continue
-		}
-		out = append(out, restoreRev{source: id, good: *target, bad: acc})
+		out = append(out, restoreRev{source: r.Source, good: r.Good, bad: r.Bad})
 	}
 	return out, nil
 }
 
-// owed reports the restore that 6.5 says is owed, from rows alone: the released version with the greatest number is `failed`, its trigger is not
-// `restore`, and no version of trigger `restore` has a greater number (that is swapped: a compensation put the references back). The good version is
-// `current`. revs are the sources of the pair that can go back, and may be none: the swap is then still a fact that raises `catalog_restored` (6.6), and
-// nothing runs by itself.
+// owed reports the restore that 6.5 says is owed, from rows alone (rules.Swapped, which the status route uses too). The good version is `current`.
+// revs are the sources of the pair that can go back, and may be none: the swap is then still a fact that raises `catalog_restored` (6.6), and nothing
+// runs by itself.
 func (c *Catalog) owed(ctx context.Context) (revs []restoreRev, swapped bool, err error) {
 	var vs []store.CatalogVersion
-	if err := c.do(ctx, func(tx Tx) (err error) { vs, err = versionWindow(tx, 200); return err }); err != nil {
+	if err := c.do(ctx, func(tx Tx) (err error) { vs, err = versionWindow(tx, rules.VersionWindow); return err }); err != nil {
 		return nil, false, err
 	}
-	var bad *store.CatalogVersion
-	for i := range vs { // newest first
-		if vs[i].ReleasedAt != nil {
-			bad = &vs[i]
-			break
-		}
-	}
-	if bad == nil || bad.State != stateFailed || bad.Trigger == TriggerRestore {
+	bad := rules.Swapped(vs)
+	if bad == nil {
 		return nil, false, nil
-	}
-	for i := range vs {
-		v := &vs[i]
-		// A restore that died is built once more (6.4), by this same step: its rows were put back in the transaction that staged it, so the retry has
-		// no swap of its own to remember (S2-r3-2).
-		retry := v.State == stateFailed && v.ReleasedAt == nil && crashRetryOwed(v)
-		if v.Trigger == TriggerRestore && v.Version > bad.Version && !retry {
-			return nil, false, nil
-		}
 	}
 	cur := currentVersion(vs)
 	if cur == nil {
@@ -359,7 +297,7 @@ func (c *Catalog) replacedByOwed(ctx context.Context, vs []store.CatalogVersion,
 	slices.Sort(ids)
 	var out []restoreRev
 	for _, id := range ids {
-		if personOnly(id) || doc.Sources[id] == "" || doc.Sources[id] == bd.Sources[id] {
+		if rules.PersonOnly(id) || doc.Sources[id] == "" || doc.Sources[id] == bd.Sources[id] {
 			continue
 		}
 		want, err := hex.DecodeString(bd.Sources[id])
@@ -442,7 +380,9 @@ func (c *Catalog) restore(ctx context.Context, p restoreParams, by uuid.UUID) (b
 		return c.maybeBuild(ctx, buildPlan{trigger: TriggerRestore, force: true, swap: revs, by: by})
 	}
 	src, ok := c.cfg.Reg.Get(p.Source)
-	if !ok {
+	// Only a source of a class the catalogue builds goes back here: a geoip revision is three files and three rows that its own importer moves (10.1),
+	// and flipping its revision states from here would leave the nodes on the files the page then calls replaced.
+	if !ok || (src.Class != source.ClassFilters && src.Class != source.ClassServices) {
 		return builtNothing, 0, ErrNothingToRestore
 	}
 	var rs []store.CatalogRevision
@@ -474,7 +414,7 @@ func (c *Catalog) restore(ctx context.Context, p restoreParams, by uuid.UUID) (b
 	if prev == nil {
 		return builtNothing, 0, ErrNothingToRestore
 	}
-	if personOnly(src.ID) {
+	if rules.PersonOnly(src.ID) {
 		// Only by a person, and the request names the revision it replaces, so a person cannot undo something other than what the page showed (6.5).
 		id, err := uuid.Parse(p.Replaces)
 		if err != nil || acc == nil || acc.ID != id {

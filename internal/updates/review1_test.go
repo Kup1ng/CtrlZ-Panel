@@ -116,12 +116,15 @@ func TestARollbackWhoseAnswerIsLostIsNotRunAgain(t *testing.T) {
 	if err := k.eng.Tick(t.Context()); err == nil {
 		t.Fatal("the tick hides a lost answer")
 	}
-	if got := k.result(id); got != "import_failed" {
-		t.Fatalf("request is %q: it must be answered at once, as not confirmed, and not left open", got)
+	if got := k.result(id); got != "running" {
+		t.Fatalf("request is %q: it must be answered when it is taken, and not left open", got)
 	}
 	k.db.failSettle = nil
 	k.tick()
 	k.tick()
+	if got := k.result(id); got != "import_failed" {
+		t.Fatalf("request is %q after the store came back, want import_failed: the answer was lost", got)
+	}
 	if imp.rbn != 1 {
 		t.Fatalf("Rollback ran %d times for one request", imp.rbn)
 	}

@@ -166,6 +166,33 @@ cmd_inbox() { # open|close
   esac
 }
 
+# The hold of D109 as it stands on the owner's panel, which the scenario firstcat puts on the old panel before it converts
+# it: the three column grants the admin's role lacks there (migration 0117 gives them, so a clean database has them), the six
+# update classes it switched off, and the inbox closed.
+cmd_hold() {
+  pg >/dev/null <<'SQL'
+REVOKE INSERT (action, class, kind, version, created_by) ON ctrlz.bundle_requests FROM ctrlz_admin;
+REVOKE INSERT (admin_id, size_bytes, sha256) ON ctrlz.bundle_uploads FROM ctrlz_admin;
+REVOKE UPDATE (enabled) ON ctrlz.update_status FROM ctrlz_admin;
+UPDATE ctrlz.update_status SET enabled = false WHERE class IN ('dnsroot', 'xray', 'unbound', 'node', 'panel', 'os');
+SQL
+  cmd_inbox close
+}
+
+# What of the hold stands, as facts: how many of the nine column rights the admin's role has, how many of the six classes
+# there are and how many of them are on, and who owns the inbox with which mode. Under the hold: 0, 6, 0 and "root:65532 750".
+cmd_hold_state() {
+  pg <<'SQL'
+SELECT 'hold_rights=' || count(*) FILTER (WHERE has_column_privilege('ctrlz_admin', 'ctrlz.' || t, c, p)) FROM (VALUES
+  ('bundle_requests', 'action', 'INSERT'), ('bundle_requests', 'class', 'INSERT'), ('bundle_requests', 'kind', 'INSERT'),
+  ('bundle_requests', 'version', 'INSERT'), ('bundle_requests', 'created_by', 'INSERT'), ('bundle_uploads', 'admin_id', 'INSERT'),
+  ('bundle_uploads', 'size_bytes', 'INSERT'), ('bundle_uploads', 'sha256', 'INSERT'), ('update_status', 'enabled', 'UPDATE')) v(t, c, p);
+SELECT 'hold_classes=' || count(*) FROM ctrlz.update_status WHERE class IN ('dnsroot', 'xray', 'unbound', 'node', 'panel', 'os');
+SELECT 'hold_classes_on=' || count(*) FROM ctrlz.update_status WHERE enabled AND class IN ('dnsroot', 'xray', 'unbound', 'node', 'panel', 'os');
+SQL
+  echo "hold_inbox=$(stat -c '%U:%g %a' "${SRV:-/srv/ctrlz}/inbox")"
+}
+
 # F7 on a node that serves: its connections to the hub leave from ADDRESS from now on, and its DNS address stays. The rule is in
 # a table of the lab's own, and the connection that stands is closed so that the agent dials again.
 cmd_moved() { # ADDRESS PANEL

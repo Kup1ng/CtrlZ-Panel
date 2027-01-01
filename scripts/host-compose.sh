@@ -7,6 +7,8 @@
 #                      (the unit ctrlz-panel.service, install step 5 and step 10 of a restore)
 #   stop               compose stop
 #   recreate SERVICE.. compose up -d --no-deps --force-recreate for hub, worker or admin only
+#   remount SERVICE..  compose up -d --no-deps --force-recreate for services that bind a file of the release directory (install step 5,
+#                      when a repeat install replaced such a file)
 #   worker-created     print the creation time of the running worker container (RFC 3339), or nothing when it does not run
 #   load FILE          docker load -i FILE: an image archive of the release's images/
 #   image-id TAG       print the id of a local image, or nothing
@@ -168,6 +170,16 @@ case "$verb" in
     [ $# -gt 0 ] || { echo "host-compose: recreate takes a service" >&2; exit 2; }
     for s in "$@"; do
       case "$s" in hub|worker|admin) ;; *) echo "host-compose: recreate takes hub, worker or admin" >&2; exit 2 ;; esac
+    done
+    exec docker compose -f docker-compose.yml -f release.yml --env-file "$envfile" up -d --no-deps --force-recreate "$@"
+    ;;
+  remount)
+    # A repeat of `ctrlz install` replaced a file of the release that these containers bind (p6-ops 9.3). A bind mount holds the file or
+    # directory it was started with, so each is made anew. The names are the services that bind the release directory and no other.
+    need_env
+    [ $# -gt 0 ] || refuse "remount takes a service"
+    for s in "$@"; do
+      case "$s" in caddy|hub|postgres|clickhouse|valkey-api|valkey-admin) ;; *) refuse "remount takes caddy, hub, postgres, clickhouse, valkey-api or valkey-admin" ;; esac
     done
     exec docker compose -f docker-compose.yml -f release.yml --env-file "$envfile" up -d --no-deps --force-recreate "$@"
     ;;
@@ -427,7 +439,7 @@ case "$verb" in
     exec docker compose -f docker-compose.yml -f release.yml --env-file "$envfile" exec -T api ctrlz rotate-endpoint "$@"
     ;;
   *)
-    echo "usage: host-compose.sh up [SECONDS] | stop | recreate SERVICE.. | worker-created | load FILE | image-id TAG | debs DIR | gen-secrets VERSION | admin-otp bootstrap|reset-password|reset-totp OUT NAME | admin-unlock NAME | admin-sms pending|confirm PROVIDER HINT FP|discard PROVIDER | admin-reap | key-recreate api|admin|worker | admin-rekey DOMAIN | admin-declare-lost sms_cred N | keytool-rekey | keytool-declare-lost N | keytool-reap | admin-key-counts DOMAIN | keytool-counts | key-verbs | health | unlock-user TENANT | rotate-endpoint TENANT ID.. | admin-oneoff audit-verify|audit-note|ops-record | admin bundles|acme|trust|ops-record|audit-verify|audit-note|nodes|node-target .." >&2
+    echo "usage: host-compose.sh up [SECONDS] | stop | recreate SERVICE.. | remount SERVICE.. | worker-created | load FILE | image-id TAG | debs DIR | gen-secrets VERSION | admin-otp bootstrap|reset-password|reset-totp OUT NAME | admin-unlock NAME | admin-sms pending|confirm PROVIDER HINT FP|discard PROVIDER | admin-reap | key-recreate api|admin|worker | admin-rekey DOMAIN | admin-declare-lost sms_cred N | keytool-rekey | keytool-declare-lost N | keytool-reap | admin-key-counts DOMAIN | keytool-counts | key-verbs | health | unlock-user TENANT | rotate-endpoint TENANT ID.. | admin-oneoff audit-verify|audit-note|ops-record | admin bundles|acme|trust|ops-record|audit-verify|audit-note|nodes|node-target .." >&2
     exit 2
     ;;
 esac

@@ -31,6 +31,9 @@ import type {MockCall, MockHandler, MockKey, MockReply} from "./mock.ts";
 //   - `:activate` takes a staged row of a binary kind only (a data kind is `kind_refused` 422, any other state `bundle_state` 409), `:rollback` an active row
 //     of a kind with an importer that has a previous row; the statuses are the ones of httpx/errors.go (`kind_refused` 422, `upload_too_large` 413);
 //   - one open upload per admin (`upload_open`), 1 byte to 256 MiB, chunks in order, and a finish only after the last one;
+//   - a `:rollback` that works publishes geoip's previous files as a new version and moves no bundle row of filters; one that does not
+//     (`state.rollbackFails`) still answers 202 and leaves `rollback_error` on the class in GET /updates, which is the only place its result shows;
+//     one still running (`state.rollbackRuns`) leaves `rollback_running` there and a second one is `rollback_open` 409;
 //   - an issued row is revoked for any reason, an uploaded one for `key_compromise` only, and `key_compromise` takes every row of the holder;
 //   - the owner's choice takes an active uploaded `panel` or `admin` row of the host, and retiring it ends the choice.
 // The routes that O13 has not built are the reason for this file: it is the only server these pages have until then.
@@ -42,6 +45,10 @@ export type OpsMockState = {
   /** Reads of the finished upload that still answer `received` before it settles to `taken` (or `failed` with `uploadError`). */
   uploadChecksLeft: number;
   uploadError: BundleUpload["error_code"] | null;
+  /** The worker's `:rollback` does not go back: the route has already answered 202. */
+  rollbackFails: boolean;
+  /** The worker is slow with a `:rollback`: the class says `rollback_running`, nothing has moved yet, and a second one is refused. */
+  rollbackRuns: boolean;
   trust: TrustView;
   acme: AcmeSettings;
   certificates: CertificateRow[];
@@ -118,6 +125,8 @@ export function opsMockState(over: Partial<OpsMockState> = {}): OpsMockState {
     upload: null,
     uploadChecksLeft: 1,
     uploadError: null,
+    rollbackFails: false,
+    rollbackRuns: false,
     trust: trustFixture(),
     acme: acmeSettingsFixture(),
     certificates: certificatesFixture(),
@@ -213,8 +222,29 @@ export function createOpsMock(initial: Partial<OpsMockState> = {}): {state: OpsM
       if (!(ROLLBACK_BUNDLE_KINDS as readonly string[]).includes(row.kind)) return kindRefused();
       const previous = state.bundles.find((b) => b.kind === row.kind && b.state === "previous");
       if (row.state !== "active" || !previous) return fail(409, "bundle_state");
-      row.state = "staged";
-      previous.state = "active";
+      const cls = state.updates.find((u) => u.class === row.kind);
+      if (cls?.rollback_running) return fail(409, "rollback_open");
+      if (state.rollbackRuns) {
+        if (cls) {
+          delete cls.rollback_error;
+          cls.rollback_running = true;
+        }
+        return {status: 202};
+      }
+      if (state.rollbackFails) {
+        if (cls) cls.rollback_error = "files_missing";
+        return {status: 202};
+      }
+      if (cls) delete cls.rollback_error;
+      // The panel signs geoip itself, so the old files come back under a new version. A filters rollback is a restore in the catalogue: its
+      // bundle rows do not move.
+      if (row.kind === "geoip") {
+        const version = Math.max(...state.bundles.filter((b) => b.kind === row.kind).map((b) => b.version)) + 1;
+        const at = new Date().toISOString();
+        state.bundles.unshift({...previous, id: newId(), version, state: "active", built_at: at, activated_at: at});
+        row.state = "previous";
+        if (cls) cls.active_version = version;
+      }
       return {status: 202};
     }),
 

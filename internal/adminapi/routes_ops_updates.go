@@ -4,12 +4,14 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"slices"
 	"time"
 
 	"github.com/google/uuid"
 
 	"github.com/Kup1ng/CtrlZ-Panel/internal/adminapi/gen"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/auth/audit"
+	"github.com/Kup1ng/CtrlZ-Panel/internal/catalog/rules"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/httpx"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/store"
 )
@@ -59,6 +61,69 @@ func updatePath(class string) gen.UpdateRowPath {
 	return gen.UpdateRowPathBundle
 }
 
+// rollbackNews is what the pages say of the newest rollback of a kind (6.2 item 5).
+type rollbackNews struct {
+	running bool   // asked, and not yet answered by the importer
+	failed  string // the code of one that did not go back
+}
+
+// rollbacks says, by kind, what became of the newest rollback of a kind. The route that asked answered 202 before the worker ran, and the answer
+// does not go into the class's row: last_error holds the state of the class, which a rollback that did not go back does not change. A request
+// that waits or runs is `running` and never a failure; one whose worker stopped in the middle is answered `import_failed` by the next one.
+//
+// A failure is dropped once content of the kind has gone into use after the request was taken: for geoip the publish by which the hourly repair
+// brings a rolled-back month to the nodes, or a later month (a signing again keeps the time of the content it signs, so it drops nothing);
+// for filters a restore released since (the retry of one that crashed, or the one whose worker stopped before it wrote the answer), also
+// when a later build has replaced it. A daily build alone still holds the newer revisions, so it drops nothing.
+func rollbacks(g opsTx, live []store.Bundle) (map[string]rollbackNews, error) {
+	asked, err := g.BundleRollbacksNewest()
+	if err != nil {
+		return nil, err
+	}
+	out := map[string]rollbackNews{}
+	for _, req := range asked {
+		if !kindRollsBack(req.Kind) {
+			continue
+		}
+		if req.DoneAt == nil || req.ResultCode == store.RollbackRunning {
+			out[req.Kind] = rollbackNews{running: true}
+			continue
+		}
+		if req.ResultCode == "" || req.ResultCode == "ok" {
+			continue
+		}
+		since := func(at *time.Time) bool { return at != nil && at.After(*req.DoneAt) }
+		if slices.ContainsFunc(live, func(b store.Bundle) bool { return b.Kind == req.Kind && b.State == "active" && since(b.ActivatedAt) }) {
+			continue
+		}
+		if req.Kind == "filters" {
+			restored, err := g.CatalogReleasedSince(rules.TriggerRestore, *req.DoneAt)
+			if err != nil {
+				return nil, err
+			}
+			if restored {
+				continue
+			}
+		}
+		out[req.Kind] = rollbackNews{failed: req.ResultCode}
+	}
+	return out, nil
+}
+
+// classRow is a class as GET /updates and PUT /updates/{class} answer it, with what the other tables say of it.
+func classRow(c store.UpdateClass, live []store.Bundle, rolledBack map[string]rollbackNews) gen.UpdateRow {
+	r := updateRow(c)
+	r.ActivatedAt = activatedAtOf(live, c.Class)
+	news := rolledBack[classKind(c.Class)]
+	if news.running {
+		r.RollbackRunning = ptr(true)
+	}
+	if news.failed != "" {
+		r.RollbackError = ptr(news.failed)
+	}
+	return r
+}
+
 func updateRow(c store.UpdateClass) gen.UpdateRow {
 	r := gen.UpdateRow{
 		Class: gen.UpdateClassName(c.Class), State: gen.UpdateRowState(c.State), Enabled: c.Enabled, Online: c.Online,
@@ -90,10 +155,12 @@ func (s *Server) ListUpdates(ctx context.Context, _ gen.ListUpdatesRequestObject
 		if err != nil {
 			return err
 		}
+		rolledBack, err := rollbacks(g, live)
+		if err != nil {
+			return err
+		}
 		for _, c := range rows {
-			r := updateRow(c)
-			r.ActivatedAt = activatedAtOf(live, c.Class)
-			out.Items = append(out.Items, r)
+			out.Items = append(out.Items, classRow(c, live, rolledBack))
 		}
 		return nil
 	})
@@ -148,8 +215,11 @@ func (s *Server) SetUpdateEnabled(ctx context.Context, req gen.SetUpdateEnabledR
 		if err != nil {
 			return err
 		}
-		out = updateRow(*cur)
-		out.ActivatedAt = activatedAtOf(live, cur.Class)
+		rolledBack, err := rollbacks(g, live)
+		if err != nil {
+			return err
+		}
+		out = classRow(*cur, live, rolledBack)
 		return nil
 	})
 	if err != nil {
@@ -262,10 +332,12 @@ func (s *Server) ListBundles(ctx context.Context, req gen.ListBundlesRequestObje
 	return gen.ListBundles200JSONResponse(out), nil
 }
 
-// kindRollsBack says which kinds have a rollback of their own (6.1, "Rollback"): the catalog kinds, whose previous row stays. The binary kinds
-// roll back by their own paths (a bundle with the previous content under a new version, the node's file slot) and a request here is refused.
+// kindRollsBack says which kinds have a rollback of their own (6.1, "Rollback"): filters and geoip, whose importer goes back by itself. The
+// services rows keep a previous version too, but only a person returns its sources, one at a time in the catalogue (p6-catalog 6.5), so a
+// request here would be taken and change nothing. The binary kinds roll back by their own paths (a bundle with the previous content under a
+// new version, the node's file slot).
 func kindRollsBack(kind string) bool {
-	return kind == "filters" || kind == "services" || kind == "geoip"
+	return kind == "filters" || kind == "geoip"
 }
 
 // kindIsData says whether a kind is one of the data kinds, which their importer activates (6.2 item 5).
@@ -332,7 +404,7 @@ func (s *Server) ActivateBundle(ctx context.Context, req gen.ActivateBundleReque
 }
 
 // RollbackBundle is POST /bundles/{id}:rollback. {id} is the active row of a kind that rolls back; the request goes back to the newest
-// previous row, which must not be below the active row's min_version.
+// previous row, which must not be below the active row's min_version. One rollback of a kind waits or runs at a time (rollback_open).
 func (s *Server) RollbackBundle(ctx context.Context, req gen.RollbackBundleRequestObject) (gen.RollbackBundleResponseObject, error) {
 	p, err := principal(ctx)
 	if err != nil {
@@ -351,6 +423,16 @@ func (s *Server) RollbackBundle(ctx context.Context, req gen.RollbackBundleReque
 		if b.State != "active" {
 			return errConflict(httpx.CodeBundleState)
 		}
+		onlyOne := func(own int) error {
+			n, err := g.BundleRollbacksPending(b.Kind)
+			if err == nil && n > own {
+				err = errConflict(httpx.CodeRollbackOpen)
+			}
+			return err
+		}
+		if err := onlyOne(0); err != nil {
+			return err
+		}
 		rows, err := g.BundlesOfKind(b.Kind, 64)
 		if err != nil {
 			return err
@@ -365,8 +447,12 @@ func (s *Server) RollbackBundle(ctx context.Context, req gen.RollbackBundleReque
 		if id, err = g.BundleRequestCreate(store.BundleRequest{Action: "rollback", Kind: b.Kind, Version: prev.Version, CreatedBy: p.AdminID}); err != nil {
 			return err
 		}
-		_, err = audit.Admin(g, s.now(), p.AdminID, httpx.ClientIPFrom(g.Context()), audit.BundleRollback{Bundle: b.ID, Kind: kind, Version: prev.Version})
-		return err
+		if _, err = audit.Admin(g, s.now(), p.AdminID, httpx.ClientIPFrom(g.Context()), audit.BundleRollback{Bundle: b.ID, Kind: kind, Version: prev.Version}); err != nil {
+			return err
+		}
+		// Asked again with its own row in: the audit append holds the chain's lock to the commit, so of two requests made at the same moment
+		// the second reads the first's row here, and its whole transaction is undone.
+		return onlyOne(1)
 	})
 	if err != nil {
 		return nil, err

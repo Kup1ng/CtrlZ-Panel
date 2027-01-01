@@ -24,6 +24,7 @@ type fakeOps struct {
 	classes   []store.UpdateClass
 	requests  []store.BundleRequest
 	bundles   []store.Bundle
+	versions  []store.CatalogVersion
 	uploads   []store.BundleUpload
 	nodes     map[uuid.UUID]store.NodeRow
 	wants     map[uuid.UUID][]store.NodeBundleWant
@@ -127,6 +128,37 @@ func (f *fakeOps) BundleRequestCreate(r store.BundleRequest) (uuid.UUID, error) 
 	r.ID = uuid.New()
 	f.requests = append(f.requests, r)
 	return r.ID, nil
+}
+
+// BundleRollbacksNewest is one row a kind, the last one asked, as the database's DISTINCT ON picks it.
+func (f *fakeOps) BundleRollbacksNewest() ([]store.BundleRequest, error) {
+	newest := map[string]store.BundleRequest{}
+	for _, r := range f.requests {
+		if r.Action == "rollback" {
+			newest[r.Kind] = r
+		}
+	}
+	out := []store.BundleRequest{}
+	for _, r := range newest {
+		out = append(out, r)
+	}
+	return out, nil
+}
+
+func (f *fakeOps) BundleRollbacksPending(kind string) (int, error) {
+	n := 0
+	for _, r := range f.requests {
+		if r.Action == "rollback" && r.Kind == kind && (r.DoneAt == nil || r.ResultCode == store.RollbackRunning) {
+			n++
+		}
+	}
+	return n, nil
+}
+
+func (f *fakeOps) CatalogReleasedSince(trigger string, at time.Time) (bool, error) {
+	return slices.ContainsFunc(f.versions, func(v store.CatalogVersion) bool {
+		return v.Trigger == trigger && v.State != "failed" && v.ReleasedAt != nil && v.ReleasedAt.After(at)
+	}), nil
 }
 
 func (f *fakeOps) BundleByID(id uuid.UUID) (store.Bundle, error) {

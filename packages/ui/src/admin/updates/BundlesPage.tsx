@@ -1,13 +1,15 @@
 "use client";
 
-import {useActivateBundle, useBundles, useRollbackBundle, type BundleKind, type BundleRow} from "@ctrlz/api-client/admin/hooks/ops.ts";
+import {useActivateBundle, useBundles, useRollbackBundle, useUpdates, type BundleKind, type BundleRow} from "@ctrlz/api-client/admin/hooks/ops.ts";
 import {BUNDLE_KINDS} from "@ctrlz/api-client/admin/hooks/opsTypes.ts";
 import {useAppFormat} from "@ctrlz/i18n/format.ts";
+import {Link} from "@ctrlz/i18n/navigation.ts";
 import {Icon} from "@ctrlz/icons/Icon.tsx";
-import {Button, Chip, toast} from "@heroui/react";
+import {Alert, Button, buttonVariants, Chip, toast} from "@heroui/react";
 import {useTranslations} from "next-intl";
 import {useState, type ReactNode} from "react";
 
+import {WRAPPING_BUTTON} from "../../controls/wrappingButton.ts";
 import {Tech} from "../../data/Tech.tsx";
 import {useUrlDialog} from "../../dialog/useUrlDialog.ts";
 import {SectionEmpty} from "../../feedback/SectionEmpty.tsx";
@@ -20,12 +22,15 @@ import {keepRetry} from "../shared/restoreFocus.ts";
 import {BUNDLE_UPLOAD_DIALOG, BundleUploadDialog} from "./BundleUploadDialog.tsx";
 import {ListSkeleton, OpsNav} from "./OpsChrome.tsx";
 import {useNow} from "./useNow.ts";
-import {bundleExpired, canActivate, canRollback, errorKey, groupByKind, sizeParts} from "./opsParts.ts";
+import {bundleExpired, canActivate, canRollback, errorKey, groupByKind, rollbackFailed, rollbackRunning, sizeParts} from "./opsParts.ts";
 
 // p6-ops 10.2, "Bundles" (`/updates/bundles`). The bundle rows by kind: version, tag, origin, signer, size, state, built and expiry, with Activate
 // and Rollback behind a confirm that names the effect. What `:activate` does differs by kind (6.2 item 5): a data kind goes into use, any other
-// kind only changes the version that the node pages offer first and installs nothing, and `:rollback` exists for the three kinds that have an
-// importer. The confirm says which of these it is, so no admin expects an install from a name change.
+// kind only changes the version that the node pages offer first and installs nothing, and `:rollback` exists for filters and GeoIP, which do
+// different things. The confirm says which of these it is, so no admin expects an install from a name change. Services goes back source by
+// source in the Catalogue, so its row links there instead of offering a button that would change nothing. A rollback is only queued when the dialog
+// closes, so the page also reads the class rows (every 15 s, like its list) and says above a kind that a rollback of it waits or runs, with
+// Rollback off until it ends, or that its last rollback did not happen.
 
 const STATE_COLOR = {active: "success", previous: "default", staged: "accent", failed: "danger"} as const;
 
@@ -36,6 +41,7 @@ export function BundlesPage() {
   const upload = useUrlDialog("dialog");
   const [filter, setFilter] = useState<BundleKind | "all">("all");
   const list = useBundles(filter === "all" ? null : filter);
+  const classes = useUpdates();
   const rows = list.data?.pages.flatMap((p) => p.items) ?? [];
   const groups = groupByKind(rows);
   return (
@@ -58,6 +64,8 @@ export function BundlesPage() {
       {list.isPending ? <ListSkeleton label={t("bundles.loading")} rows={3} /> : null}
       {!list.data && !list.isPending ? <SectionError error={list.error} onRetry={keepRetry(() => list.refetch())} /> : null}
       {list.data && list.error && !list.isFetchNextPageError ? <RefreshFailed error={list.error} onRetry={() => list.refetch()} /> : null}
+      {/* Without the class rows a failed rollback cannot be shown, so their failure is told too, once. */}
+      {list.data && !list.error && classes.error ? <RefreshFailed error={classes.error} onRetry={() => classes.refetch()} /> : null}
       {list.data && rows.length === 0 ? (
         <div className="bg-surface rounded-(--radius-box) shadow-surface" data-testid="bundles-empty">
           <SectionEmpty
@@ -78,7 +86,7 @@ export function BundlesPage() {
       {groups.length > 0 ? (
         <div className="flex flex-col gap-6" data-testid="bundles-list">
           {groups.map((g) => (
-            <KindGroup key={g.kind} kind={g.kind} rows={g.rows} all={rows} />
+            <KindGroup key={g.kind} kind={g.kind} rows={g.rows} all={rows} failed={rollbackFailed(g.kind, classes.data?.items)} running={rollbackRunning(g.kind, classes.data?.items)} />
           ))}
           {list.hasNextPage ? (
             <Button variant="secondary" className="self-center" isPending={list.isFetchingNextPage} onPress={() => void list.fetchNextPage()}>
@@ -92,7 +100,7 @@ export function BundlesPage() {
   );
 }
 
-function KindGroup({kind, rows, all}: {kind: BundleKind; rows: BundleRow[]; all: readonly BundleRow[]}) {
+function KindGroup({kind, rows, all, failed, running}: {kind: BundleKind; rows: BundleRow[]; all: readonly BundleRow[]; failed: boolean; running: boolean}) {
   const t = useTranslations("ops");
   const activate = useActivateBundle();
   const rollback = useRollbackBundle();
@@ -102,17 +110,38 @@ function KindGroup({kind, rows, all}: {kind: BundleKind; rows: BundleRow[]; all:
   if (pending && pending !== last) setLast(pending);
   const shown = pending ?? last;
   const name = t(`kinds.${kind}`);
-  const effect = shown?.action === "rollback" ? "rollback" : "names_only";
+  const effect = shown?.action !== "rollback" ? "names_only" : kind === "geoip" ? "rollback_geoip" : "rollback_filters";
 
   return (
     <section aria-labelledby={`kind-${kind}`} className="flex flex-col gap-2" data-testid={`bundle-kind-${kind}`}>
       <h2 id={`kind-${kind}`} className="text-base font-medium">
         {name}
       </h2>
+      {running ? (
+        <Alert status="accent" role="status" data-testid={`rollback-running-${kind}`}>
+          <Alert.Indicator />
+          <Alert.Content className="min-w-0">
+            <Alert.Title>{t("bundles.rollback.runningTitle", {name})}</Alert.Title>
+            <Alert.Description>{t("bundles.rollback.runningText")}</Alert.Description>
+          </Alert.Content>
+        </Alert>
+      ) : null}
+      {failed ? (
+        <Alert status="danger" role="alert" data-testid={`rollback-failed-${kind}`}>
+          <Alert.Indicator />
+          <Alert.Content className="min-w-0">
+            <Alert.Title>{t("bundles.rollback.failedTitle", {name})}</Alert.Title>
+            <Alert.Description>{t("bundles.rollback.failedText")}</Alert.Description>
+            <Link href="/updates" className={buttonVariants({variant: "ghost", size: "sm", className: `${WRAPPING_BUTTON} self-start`})}>
+              {t("bundles.rollback.openUpdates")}
+            </Link>
+          </Alert.Content>
+        </Alert>
+      ) : null}
       <ul className="bg-surface shadow-surface divide-separator flex flex-col divide-y rounded-(--radius-box)">
         {rows.map((row) => (
           <li key={row.id}>
-            <BundleItem row={row} all={all} onAction={(action) => setPending({action, row})} />
+            <BundleItem row={row} all={all} running={running} onAction={(action) => setPending({action, row})} />
           </li>
         ))}
       </ul>
@@ -135,7 +164,7 @@ function KindGroup({kind, rows, all}: {kind: BundleKind; rows: BundleRow[]; all:
   );
 }
 
-function BundleItem({row, all, onAction}: {row: BundleRow; all: readonly BundleRow[]; onAction: (action: "activate" | "rollback") => void}) {
+function BundleItem({row, all, running, onAction}: {row: BundleRow; all: readonly BundleRow[]; running: boolean; onAction: (action: "activate" | "rollback") => void}) {
   const t = useTranslations("ops");
   const format = useAppFormat();
   const size = sizeParts(row.size_bytes);
@@ -183,8 +212,14 @@ function BundleItem({row, all, onAction}: {row: BundleRow; all: readonly BundleR
             {t("bundles.activate.open")}
           </Button>
         ) : null}
+        {row.kind === "services" && row.state === "active" && all.some((r) => r.kind === "services" && r.state === "previous") ? (
+          <Link href="/catalog" className={buttonVariants({variant: "ghost", size: "sm", className: WRAPPING_BUTTON})} data-testid="bundle-services-restore">
+            <Icon name="move" className="size-4" />
+            {t("bundles.rollback.inCatalog")}
+          </Link>
+        ) : null}
         {canRollback(row, all) ? (
-          <Button size="sm" variant="tertiary" onPress={() => onAction("rollback")} data-testid={`bundle-rollback-${row.kind}-${row.version}`}>
+          <Button size="sm" variant="tertiary" isDisabled={running} onPress={() => onAction("rollback")} data-testid={`bundle-rollback-${row.kind}-${row.version}`}>
             <Icon name="move" className="size-4" />
             {t("bundles.rollback.open")}
           </Button>

@@ -397,13 +397,18 @@ func writeBase(root *os.Root, files base.Files) error {
 	if err := root.Mkdir(BaseDir, dirMode); err != nil {
 		return fmt.Errorf("offline: the base directory: %w", err)
 	}
+	return writeBaseFiles(root, BaseDir+"/", files)
+}
+
+// writeBaseFiles writes the files of a base under prefix, in the order of their names, each as a new file.
+func writeBaseFiles(root *os.Root, prefix string, files base.Files) error {
 	names := make([]string, 0, len(files))
 	for n := range files {
 		names = append(names, n)
 	}
 	sort.Strings(names)
 	for _, n := range names {
-		w, err := root.OpenFile(BaseDir+"/"+n, os.O_CREATE|os.O_EXCL|os.O_WRONLY, fileMode)
+		w, err := root.OpenFile(prefix+n, os.O_CREATE|os.O_EXCL|os.O_WRONLY, fileMode)
 		if err != nil {
 			return fmt.Errorf("offline: a base file: %w", err)
 		}

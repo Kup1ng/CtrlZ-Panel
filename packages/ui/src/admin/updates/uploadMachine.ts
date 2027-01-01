@@ -31,6 +31,16 @@ export function matchesUpload(upload: Pick<BundleUpload, "state" | "size_bytes" 
 }
 
 /**
+ * What became of the upload the dialog follows, from the server's newest row. The import runs after `:finish` answered, so the row is the only
+ * place the result can be read, and it is matched by id: a row kept from an earlier upload (a refetch that failed) must not be shown as this
+ * one's result.
+ */
+export function uploadOutcome(row: Pick<BundleUpload, "id" | "state"> | null | undefined, followed: string | null): "checking" | "taken" | "failed" {
+  if (!row || row.id !== followed) return "checking";
+  return row.state === "taken" || row.state === "failed" ? row.state : "checking";
+}
+
+/**
  * Sends `file`: creates the upload (or goes on with `resume`, a row `matchesUpload` accepted), sends each chunk from the one the server wants,
  * then finishes. Returns the upload id once `:finish` was accepted (202); the result of the import is read afterwards from the upload's row.
  * Throws whatever a call throws, with the upload left as it is, so the next call of this function with the server's row resumes it.

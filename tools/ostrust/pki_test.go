@@ -6,11 +6,13 @@ import (
 	"encoding/pem"
 	"errors"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/Kup1ng/CtrlZ-Panel/internal/hub/hubctl"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/store"
+	"github.com/Kup1ng/CtrlZ-Panel/tools/ostrust/nodeleaf"
 )
 
 // The names a leaf must be refused for are the ones the hub really excludes. Mutations: the claim host, the admin host or
@@ -83,6 +85,13 @@ func TestEachLeafOfARunIsWrongInOneWayAtMost(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		// The honest chains are what a client is asked to take or to refuse as a node's, so they are held to the one
+		// description whole. Catches: a leaf this tool builds by its own hand again, with a field the checks below do not read.
+		if c.via == viaMain {
+			if got := nodeleaf.Describe(c.host, []*x509.Certificate{leaf, inter}); !slices.Equal(got, nodeleaf.Form()) {
+				t.Errorf("%s: the leaf has not the form of a node's:\n%s", c.id, strings.Join(got, "\n"))
+			}
+		}
 		shape, isForged := forged[c.via]
 		if !isForged {
 			// The shape of a node's leaf (Node internal/blockpage/leaf.go).
@@ -97,7 +106,7 @@ func TestEachLeafOfARunIsWrongInOneWayAtMost(t *testing.T) {
 			!slices.Equal(leaf.ExtKeyUsage, []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth}) {
 			t.Errorf("%s: names %v, addresses %v, common name %q", c.id, leaf.DNSNames, ips, leaf.Subject.CommonName)
 		}
-		if d := leaf.NotAfter.Sub(leaf.NotBefore); d != leafLife+leafBackdate {
+		if d := leaf.NotAfter.Sub(leaf.NotBefore); d != nodeleaf.Life+nodeleaf.Backdate {
 			t.Errorf("%s: the leaf lives %s", c.id, d)
 		}
 		if err := leaf.CheckSignatureFrom(inter); err != nil {

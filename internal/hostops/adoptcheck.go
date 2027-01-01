@@ -317,9 +317,25 @@ func (c *adoptRun) memory() {
 	}
 }
 
-// sshPort is the SSH half of precondition 14: the new table opens 22 and no other port, so sshd must be there. /proc is read and not
-// sshd's configuration, so a socket-activated sshd counts as well.
+// sshPort is the SSH half of precondition 14: the new table opens 22 and no other port, so sshd must be there and nowhere else, now and
+// after the next boot. ReadSSHPorts says where it listens or is told to; /proc says that something does listen on 22 now.
 func (c *adoptRun) sshPort() {
+	ssh, err := ReadSSHPorts(c.ctx, c.env.Run)
+	if err != nil {
+		c.r.note("the SSH configuration was not read, so TCP 22 is assumed to be the only SSH port; the new firewall opens no other")
+	} else {
+		reason := hostcheck.SSHPortReason(ssh.Ports, ssh.Source)
+		if reason == "" {
+			reason = hostcheck.SSHConfigReason(ssh.ConfigPorts)
+		}
+		if reason != "" {
+			c.r.refuse(AdoptSSHPort, reason)
+			return
+		}
+		if ssh.ConfigUnread {
+			c.r.note("sshd's configuration was not read (`sshd -T` failed): only what ssh.socket listens on now was checked, and the new firewall opens TCP 22 alone")
+		}
+	}
 	for _, name := range []string{"net/tcp", "net/tcp6"} {
 		b, err := os.ReadFile(filepath.Join(c.p.Proc, name))
 		if err == nil && slices.Contains(ParseListening(string(b), true), 22) {

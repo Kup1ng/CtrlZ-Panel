@@ -66,6 +66,7 @@ var execPrograms = map[string]string{
 	"netplan":         "internal/hostexec runs it as root, with a fixed environment and from a closed list: applies the override the install wrote",
 	"dpkg-query":      "internal/hostexec runs it as root, with a fixed environment and from a closed list: asks which packages are installed (the refusal of a foreign container engine)",
 	"sh":              "internal/hostexec runs it as root, with a fixed environment and from a closed list: runs the release's own scripts, which are the only place a container runtime is named",
+	"/usr/sbin/sshd":  "internal/hostexec runs `sshd -T` as root, which reads and prints sshd's effective configuration (the refusal of an SSH port the firewall would close); internal/hostops/sshport_linux_test.go runs it on a configuration and a key of its own, to hold the parser to the real output",
 	"touch":           "internal/hub/hubtrust/nts_dropin_test.go runs the host's touch the way the chrony drop-in does, on a scratch file",
 	"mkfifo":          "the tests of internal/bundleroot, internal/hostfw, internal/hostops, internal/hostops/backup, internal/hub/hubinstall and internal/updates plant a FIFO the way a compromised worker can (O2b-r1-4); syscall is not allowed in a test file, so the host's mkfifo makes it, with no shell, on a path in t.TempDir",
 	"systemd-analyze": "internal/hostops/backuptimers_test.go has systemd parse the backup units of deploy/host/units and their calendar expressions, on copies in t.TempDir that name /bin/true; it starts no unit",
@@ -82,6 +83,7 @@ var execProgramFile = map[string][]string{
 	"netplan":         {"internal/hostexec/hostexec.go"},
 	"dpkg-query":      {"internal/hostexec/hostexec.go"},
 	"sh":              {"internal/hostexec/hostexec.go", "internal/hostops/restore/rehearsalimage_linux_test.go"}, // the test runs the image verb of scripts/host-rehearsal.sh against a stub docker on the PATH
+	"/usr/sbin/sshd":  {"internal/hostexec/hostexec.go", "internal/hostops/sshport_linux_test.go"},
 	"touch":           {"internal/hub/hubtrust/nts_dropin_test.go"},
 	"mkfifo":          {"internal/bundleroot/bundleroot_unix_test.go", "internal/hub/hubinstall/workerdir_unix_test.go", "internal/updates/hygiene_unix_test.go", "internal/hostops/backup/review_r1_linux_test.go", "internal/hostfw/write_linux_test.go", "internal/hostops/adoptfiles_linux_test.go"},
 	"systemd-analyze": {"internal/hostops/backuptimers_test.go"},

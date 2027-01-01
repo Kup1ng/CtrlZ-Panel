@@ -29,6 +29,10 @@ type opsTx interface {
 	BundleGet(kind string, version int64) (store.Bundle, error)
 	BundlesOfKind(kind string, limit int) ([]store.Bundle, error)
 	BundlesLive() ([]store.Bundle, error)
+	// What the Updates page says of a rollback that did not go back (6.2 item 5).
+	BundleRollbacksNewest() ([]store.BundleRequest, error)
+	BundleRollbacksPending(kind string) (int, error)
+	CatalogReleasedSince(trigger string, at time.Time) (bool, error)
 
 	BundleUploadStart(admin uuid.UUID, size int64, sha256 []byte) (uuid.UUID, error)
 	BundleUploadGetOf(admin, id uuid.UUID) (store.BundleUpload, error)

@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"github.com/Kup1ng/CtrlZ-Panel/internal/catalog/base"
+	"github.com/Kup1ng/CtrlZ-Panel/internal/catalog/basegen"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/catalog/check"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/catalog/offline"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/catalog/source"
@@ -57,9 +58,19 @@ func catalogFixture(ctx context.Context, args []string, out io.Writer, now time.
 	dst := fs0.String("out", "", "")
 	baseDir := fs0.String("base", "", "")
 	seedDir := fs0.String("seed", "", "")
-	const usage = "usage: catalog fixture --class filters|services|geoip --out NEWDIR [--base DIR | --seed DIR (services only)]"
+	realSize := fs0.String("real-size", "", "")
+	suffix := fs0.String("suffix", "", "")
+	const usage = "usage: catalog fixture --class filters|services|geoip --out NEWDIR [--base DIR | --seed DIR (services only)]\n" +
+		"       catalog fixture --real-size first|second|held|buildfail --seed DIR --suffix ZONE --out NEWDIR"
 	if err := fs0.Parse(args); err != nil || *dst == "" || fs0.NArg() != 0 {
 		return errors.New(usage)
+	}
+	// A base of the real size is a base directory and not a class directory: `catalog fetch --base` is the next step, as on the night.
+	if *realSize != "" || *suffix != "" {
+		if *realSize == "" || *suffix == "" || *seedDir == "" || *class != "" || *baseDir != "" {
+			return errors.New(usage)
+		}
+		return realSizeBase(basegen.Options{Variant: basegen.Variant(*realSize), Suffix: *suffix, Seed: os.DirFS(*seedDir), Now: now}, *dst, out)
 	}
 	c, ok := classOf(*class)
 	if !ok || (c != source.ClassServices && (*baseDir != "" || *seedDir != "")) || (*baseDir != "" && *seedDir != "") {
@@ -94,6 +105,24 @@ func catalogFixture(ctx context.Context, args []string, out io.Writer, now time.
 		return err
 	}
 	printReport(out, rep)
+	return nil
+}
+
+// realSizeBase writes one base of basegen. It says counts only: the probe service has the slug of a seeded one, and whoever
+// needs it reads it from the file.
+func realSizeBase(o basegen.Options, dst string, out io.Writer) error {
+	made, err := basegen.Build(o)
+	if err != nil {
+		return err
+	}
+	b, err := base.Parse(made.Files)
+	if err != nil {
+		return err
+	}
+	if err := offline.WriteBaseDir(dst, made.Files); err != nil {
+		return err
+	}
+	fmt.Fprintf(out, "base %s of real size in %s: %d services, %d never-proxied rows\n", o.Variant, dst, len(b.Services), len(b.NoRedirect))
 	return nil
 }
 

@@ -41,6 +41,8 @@ import (
 // declared are the changes against release N-1 that a person looked at, by the finding's key. A key that no test finds any more fails, so the
 // list is emptied at each recording and never becomes a free pass.
 var declared = map[string]declaration{
+	// A repeated install that replaced a file under a bind mount makes those containers again (p6-ops 9.3).
+	"verb:host-compose.sh remount": {why: "install step 5 asks only the script of the release it has just put in place, and a script without the verb gets the whole stack stopped and started instead (installRun.remount); no other command names it", seen: "ca676a76"},
 	// The state of an upgrade that a systemd unit finishes (T-569, p7-admin-ops 10.11). UpgradeStateStore.Read ignores what it does not know, so the tool of
 	// N-1 reads the file of the newer one too.
 	"json:upgrade.json.started_by_unit": {why: "a run that release N-1 left open reads as a run of a terminal: the unit leaves it alone, and a person takes it up by typing the same command again, as before", seen: "11541bb2"},

@@ -36,6 +36,7 @@ import (
 const (
 	InstallOK       = 0
 	InstallFailed   = 1
+	InstallUsage    = 2  // the command line is wrong; nothing was read or changed
 	InstallNoNode   = 36 // step 6 ended with no staged or active node bundle (`no_node_bundle`)
 	InstallNotBuilt = 3
 )
@@ -168,6 +169,11 @@ func Install(ctx context.Context, cfg InstallConfig, env InstallEnv) int {
 	if env.Chown == nil {
 		env.Chown = os.Chown
 	}
+	// Before the host is read: "none" beside a name has no meaning, and chrony would be given a server of that name.
+	if len(cfg.NTP) > 1 && slices.Contains(cfg.NTP, NTPNone) {
+		env.say("install: --ntp none stands alone: give the time sources, or none")
+		return InstallUsage
+	}
 	p := env.Paths
 	facts, err := env.Facts(ctx)
 	if err != nil {
@@ -192,7 +198,11 @@ func Install(ctx context.Context, cfg InstallConfig, env InstallEnv) int {
 	}
 	facts.Restore = cfg.Restore
 	facts.Profile = cfg.Profile
-	facts.KeptProfile = keptProfile(filepath.Join(p.Etc, "compose.env"))
+	envFile := filepath.Join(p.Etc, "compose.env")
+	if _, err := os.Lstat(envFile); err == nil {
+		facts.ComposeEnv = true
+	}
+	facts.KeptProfile = keptProfile(envFile)
 	sum := sha256.Sum256(rootBytes)
 	facts.RootHashMismatch = !strings.EqualFold(hex.EncodeToString(sum[:]), strings.TrimSpace(cfg.RootHash))
 	root, rerr := trust.DecodeRoot(rootBytes)
@@ -234,6 +244,13 @@ func Install(ctx context.Context, cfg InstallConfig, env InstallEnv) int {
 		} else {
 			facts.ClockBeforeCreated = env.Now().Unix() < man.CreatedAt
 		}
+	}
+	// Said before the judgement, so it is seen whichever way step 1 ends.
+	if facts.SSHUnread {
+		env.say("install: the SSH configuration of this server could not be read, so TCP 22 is assumed to be the only SSH port. The firewall opens TCP 22 alone: if you sign in on another port, stop now and change it first")
+	}
+	if facts.SSHConfigUnread {
+		env.say("install: sshd's configuration could not be read (`sshd -T` failed), so only what ssh.socket listens on now was checked. The firewall opens TCP 22 alone: if sshd's configuration names another port, it takes effect at the next reload or reboot; stop now and change it first")
 	}
 	if r := hostcheck.Install(facts); r != nil {
 		env.say("install: %s", r.Reason)
@@ -435,19 +452,17 @@ func (s *installRun) step2(ctx context.Context) error {
 	s.info = info
 	s.relDir = filepath.Join(p.Opt, "releases", info.Release)
 	cur := filepath.Join(p.Opt, "current")
-	if installed, err := currentVersion(p.Opt); err == nil && installed != "" && installed != info.Release {
+	installed, err := currentVersion(p.Opt)
+	if err != nil {
+		installed = "" // a `current` that is not a link names no release; setLink below replaces it
+	}
+	if installed != "" && installed != info.Release {
 		return fmt.Errorf("this host runs release %s; installing release %s over it is `ctrlz upgrade`, which is P7's", installed, info.Release)
 	}
 	if err := s.checkRepairGuards(m, info.Release); err != nil {
 		return err
 	}
-	if _, err := os.Lstat(s.relDir); err == nil {
-		// The same version again: the files are replaced by the ones just verified, so a half-written directory is repaired.
-		if err := os.RemoveAll(s.relDir); err != nil {
-			return err
-		}
-	}
-	if err := os.Rename(tmp, s.relDir); err != nil {
+	if err := s.placeRelease(tmp, installed == info.Release); err != nil {
 		return err
 	}
 	if err := setLink(cur, s.relDir); err != nil {
@@ -463,6 +478,51 @@ func (s *installRun) step2(ctx context.Context) error {
 		return err
 	}
 	return nil
+}
+
+// placeRelease puts the unpacked copy tmp at the release directory. Where that directory is there already it stays, with every file of it
+// that is right (releasesync.go): the containers of a panel that runs bind it. installed says `current` names this release, so containers
+// may exist; what they bind and is about to be replaced is recorded first, and step 5 makes those services again.
+func (s *installRun) placeRelease(tmp string, installed bool) error {
+	state := s.env.Paths.HostTool.StateDir
+	// MkdirTemp made the copy 0700; a release directory is 0755, as `ctrlz upgrade` makes it (C3-SEC-2).
+	if err := os.Chmod(tmp, 0o755); err != nil {
+		return err
+	}
+	fi, err := os.Lstat(s.relDir)
+	switch {
+	case err == nil && fi.IsDir():
+		// The directory itself, which planTree leaves out, and first: whoever else could write it could swap `scripts` or `host`, which the
+		// tool runs and applies as root, for their own. It keeps its inode, so no container has to be made again.
+		if err := copyAttrs(tmp, s.relDir); err != nil {
+			return fmt.Errorf("setting the owner and mode of the release directory: %w", err)
+		}
+		changes, err := planTree(tmp, s.relDir)
+		if err != nil {
+			return fmt.Errorf("comparing the release directory with the release file: %w", err)
+		}
+		if owed := servicesToRemount(changes); installed && len(owed) > 0 {
+			s.env.say("install: the release directory in use differed from the release file in what %s bind; step 5 makes those containers again", strings.Join(owed, ", "))
+			if err := oweRemount(state, owed); err != nil {
+				return fmt.Errorf("recording the services to make again: %w", err)
+			}
+		}
+		return applyTree(tmp, s.relDir, changes)
+	case err != nil && !errors.Is(err, os.ErrNotExist):
+		return err
+	}
+	// No directory to keep. When `current` names this release and its directory is gone, every container that bound it holds a removed one.
+	if installed {
+		if err := oweRemount(state, releaseMountServices()); err != nil {
+			return fmt.Errorf("recording the services to make again: %w", err)
+		}
+	}
+	if err == nil {
+		if err := os.RemoveAll(s.relDir); err != nil {
+			return err
+		}
+	}
+	return os.Rename(tmp, s.relDir)
 }
 
 // checkRepairGuards holds an install over a release directory to the two rules an upgrade holds a file to (C3-SEC-W22R2-5). The unpack of
@@ -844,11 +904,8 @@ func (s *installRun) dirsAndEnv(ctx context.Context, host HostFile) error {
 	}
 	envPath := filepath.Join(p.Etc, "compose.env")
 	if cur, err := os.ReadFile(envPath); err == nil {
-		// An existing file keeps what an operator wrote; only the lines the install owns are set. Its profile stays with it, so a
-		// --profile that asks for another one is said to have no effect and not silently dropped.
-		if kept := keptProfile(envPath); s.cfg.Profile != "" && kept != "" && kept != s.cfg.Profile {
-			env.say("install: compose.env exists and keeps its profile %s; --profile %s is not applied", kept, s.cfg.Profile)
-		}
+		// An existing file keeps what an operator wrote; only the lines the install owns are set. Its profile stays with it: step 1 has
+		// refused a --profile that asks for another one.
 		text = string(cur)
 		lines := s.envLines(host)
 		text, _ = ReplaceEnvLines(text, lines)
@@ -860,7 +917,13 @@ func (s *installRun) dirsAndEnv(ctx context.Context, host HostFile) error {
 	if err != nil {
 		return errors.New("the release has no deploy/chrony/panel.conf")
 	}
-	if err := mkdirWrite(filepath.Join(p.Chrony, "chrony.conf"), []byte(ChronyConf(string(conf), s.cfg.NTP)), 0o644); err != nil {
+	chronyFile := filepath.Join(p.Chrony, "chrony.conf")
+	// The file of an earlier install is still there: step 3 keeps a changed conffile (--force-confold in host-debs.sh).
+	kept, err := readTimeSources(chronyFile)
+	if err != nil {
+		return fmt.Errorf("chrony.conf is there and does not read, so its time sources would be lost: %w", err)
+	}
+	if err := mkdirWrite(chronyFile, []byte(chronyConfWith(string(conf), s.timeSources(kept))), 0o644); err != nil {
 		return fmt.Errorf("writing chrony.conf: %w", err)
 	}
 	if _, err := env.Run.Run(ctx, "systemctl", "restart", "chrony.service"); err != nil {
@@ -921,14 +984,79 @@ const chronyConfHeader = "# Written by `ctrlz install` from deploy/chrony/panel.
 // ChronyConf is /etc/chrony/chrony.conf from deploy/chrony/panel.conf: the --ntp sources as `server ... iburst` lines, or none
 // (a panel with no route out serves its own time at stratum 10, `local stratum 10 orphan`, which panel.conf holds).
 func ChronyConf(panelConf string, ntp []string) string {
+	servers := make([]string, 0, len(ntp))
+	for _, n := range ntp {
+		servers = append(servers, n+" iburst")
+	}
+	return chronyConfWith(panelConf, servers)
+}
+
+// chronyConfWith is ChronyConf with each source as the words that follow `server`.
+func chronyConfWith(panelConf string, servers []string) string {
 	var b strings.Builder
 	b.WriteString(chronyConfHeader)
 	b.WriteString(strings.TrimRight(panelConf, "\n"))
 	b.WriteString("\n")
-	for _, n := range ntp {
-		b.WriteString("server " + n + " iburst\n")
+	for _, s := range servers {
+		b.WriteString("server " + s + "\n")
 	}
 	return b.String()
+}
+
+// NTPNone is the value of --ntp that removes the time sources an earlier install wrote. Without the flag they are kept.
+const NTPNone = "none"
+
+// readTimeSources returns what follows `server` on each such line of the file at path, when `install` or `adopt` wrote that file. A
+// file of the distribution or of an operator is not ours to carry, and no file means nothing to keep.
+func readTimeSources(path string) ([]string, error) {
+	b, err := readCapped(path, 1<<20)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	if !strings.HasPrefix(string(b), chronyConfHeader) {
+		return nil, nil
+	}
+	var out []string
+	for _, line := range strings.Split(string(b), "\n") {
+		if f := strings.Fields(line); len(f) >= 2 && f[0] == "server" {
+			if s := strings.Join(f[1:], " "); !slices.Contains(out, s) {
+				out = append(out, s)
+			}
+		}
+	}
+	return out, nil
+}
+
+// timeSources chooses the `server` lines of this run and says which way it chose. A repeat install without --ntp is a repair, and a panel
+// that lost its upstream time by one drifts until TOTP codes and time rules fail on it and on every node.
+func (s *installRun) timeSources(kept []string) []string {
+	names := func(lines []string) string {
+		var out []string
+		for _, l := range lines {
+			out = append(out, strings.Fields(l)[0])
+		}
+		return strings.Join(out, ", ")
+	}
+	switch {
+	case len(s.cfg.NTP) == 1 && s.cfg.NTP[0] == NTPNone:
+		if len(kept) > 0 {
+			s.env.say("install: --ntp none: the time sources %s are removed; this server serves its own clock", names(kept))
+		}
+		return nil
+	case len(s.cfg.NTP) > 0:
+		servers := make([]string, 0, len(s.cfg.NTP))
+		for _, n := range s.cfg.NTP {
+			servers = append(servers, n+" iburst")
+		}
+		return servers
+	}
+	if len(kept) > 0 {
+		s.env.say("install: the time sources of the earlier install are kept: %s (--ntp a,b replaces them, --ntp none removes them)", names(kept))
+	}
+	return kept
 }
 
 // makeDirs makes the directories of 3.3 with their owners: 65532 for what the services write, root for the rest.
@@ -1003,10 +1131,34 @@ func groupID(file, name string) (int, error) {
 // ----- step 5
 
 func (s *installRun) step5(ctx context.Context) error {
+	state := s.env.Paths.HostTool.StateDir
+	if err := s.remount(ctx, readRemountOwed(state)); err != nil {
+		return err
+	}
 	if _, err := s.env.Compose.Do(ctx, "up", "300"); err != nil {
 		return errors.New("the stack did not become healthy within 300 s")
 	}
+	// Only now is the debt paid: a run that ends before this makes the containers again the next time.
+	if err := os.Remove(filepath.Join(state, remountOwedFile)); err != nil && !errors.Is(err, os.ErrNotExist) {
+		s.env.say("install: %s could not be removed; the next install makes those containers once more", filepath.Join(state, remountOwedFile))
+	}
 	s.chronyTakesTheLeaf(ctx)
+	return nil
+}
+
+// remount makes the containers of the named services again, so that they bind the files that are there now. A script of a build before
+// the verb answers 2; stopping the stack does the same for every service, since a container binds its sources at each start.
+func (s *installRun) remount(ctx context.Context, services []string) error {
+	if len(services) == 0 {
+		return nil
+	}
+	_, err := s.env.Compose.Do(ctx, "remount", services...)
+	if ExitCode(err) == scriptUnknownVerb {
+		_, err = s.env.Compose.Do(ctx, "stop")
+	}
+	if err != nil {
+		return fmt.Errorf("the containers of %s were not made again", strings.Join(services, ", "))
+	}
 	return nil
 }
 

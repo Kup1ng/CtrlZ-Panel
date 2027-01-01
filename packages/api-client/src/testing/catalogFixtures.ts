@@ -181,8 +181,10 @@ export function statusFixture(now = Date.now(), over: Partial<CatalogStatus> = {
     failed: null,
     held_count: 2,
     restore_owed: null,
+    pair_sources: ["hagezi/pro"],
+    // Only what a person returns one at a time, as the server lists it.
     restore_sources: [
-      {source: "hagezi/pro", replaces: "00000000-0000-4000-8000-000000000b01", leaves: null, person_only: false},
+      {source: "base", replaces: "00000000-0000-4000-8000-000000000b01", leaves: null, person_only: true},
       {source: "bootmortis", replaces: "00000000-0000-4000-8000-000000000b02", leaves: 23_000, person_only: true},
     ],
     nodes: [

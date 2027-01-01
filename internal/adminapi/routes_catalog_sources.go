@@ -15,6 +15,7 @@ import (
 
 	"github.com/Kup1ng/CtrlZ-Panel/internal/adminapi/gen"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/auth/audit"
+	"github.com/Kup1ng/CtrlZ-Panel/internal/catalog/rules"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/catalog/source"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/httpx"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/store"
@@ -22,11 +23,6 @@ import (
 
 // The source, revision, version and request routes of p6-catalog 15.1. The admin never writes catalogue content: a decision, a rebuild and a
 // restore are rows of catalog_requests that the worker answers, and the only direct write here is the switch of a source.
-
-// personOnly are the sources that only a person may restore (6.5, last row of the table).
-func personOnly(id string) bool {
-	return id == "base" || id == "bootmortis" || id == "geosite/category-ir"
-}
 
 // registry reads the embedded source registry. It is parsed on each call: the file is small, the routes are the admin's, and holding the result
 // in a package variable would be mutable state for nothing.
@@ -159,9 +155,6 @@ func versionSummary(v store.CatalogVersion, prev *store.CatalogVersion) gen.Cata
 	return out
 }
 
-// versionWindow is how many versions a read looks at: the current, the previous, the retired ones that are not purged yet, and failed ones.
-const versionWindow = 100
-
 // summaryOf reads one version with its report and the version under it, and summarises it against that one. Only the versions a page shows are read
 // with their reports (a report is large, and a list of a hundred versions would carry a hundred of them).
 func summaryOf(g catalogTx, version int64) (gen.CatalogVersionSummary, error) {
@@ -181,7 +174,7 @@ func summaryOf(g catalogTx, version int64) (gen.CatalogVersionSummary, error) {
 
 // GetCatalogStatus is GET /catalog/status.
 func (s *Server) GetCatalogStatus(ctx context.Context, _ gen.GetCatalogStatusRequestObject) (gen.GetCatalogStatusResponseObject, error) {
-	out := gen.CatalogStatus{Nodes: []gen.CatalogNodeVersion{}, RestoreSources: []gen.CatalogRestoreSource{}}
+	out := gen.CatalogStatus{Nodes: []gen.CatalogNodeVersion{}, PairSources: []gen.CatalogSourceId{}, RestoreSources: []gen.CatalogRestoreSource{}}
 	err := s.catalogRead(ctx, func(g catalogTx) error {
 		// The current and previous versions are read by state, not from the newest rows: every failed build is a new, higher version number, so a long
 		// outage with inputs that keep changing would push both out of a window and take the one-click way back from the page.
@@ -207,29 +200,62 @@ func (s *Server) GetCatalogStatus(ctx context.Context, _ gen.GetCatalogStatusReq
 			}
 			out.Previous = &sum
 		}
-		// The window serves the two flags that are about the newest rows: a build is running, and the newest failed one is newer than the current.
-		vs, err := g.CatalogVersionHeads(versionWindow)
+		// Named by the same rule the restore request is judged by, so the page enables "Restore previous" exactly when the request would be taken.
+		// Empty sources are a normal answer: the two versions can differ only in what a restore never touches.
+		if haveCur && havePrev {
+			back, err := rules.PairReturns(g, prev.Inputs, cur.Inputs)
+			if err != nil {
+				return err
+			}
+			for _, r := range back {
+				out.PairSources = append(out.PairSources, gen.CatalogSourceId(r.Source))
+			}
+		}
+		// The window serves what is about the newest rows: a build is running, the newest failed one is newer than the current, and a restore is owed.
+		vs, err := g.CatalogVersionHeads(rules.VersionWindow)
 		if err != nil {
 			return err
 		}
-		for _, v := range vs {
-			switch v.State {
-			case "staged":
-				out.Building = true
-			case "failed":
-				// The newest failed version newer than the current one is the one the page shows; an older one is history. The row keeps no error
-				// text (the worker's reason is in its alert), so the code is the one word that says what happened.
-				if out.Failed == nil && (out.Current == nil || v.Version > out.Current.Version) {
-					at := v.CreatedAt
-					if v.RetiredAt != nil {
-						at = *v.RetiredAt
-					}
-					out.Failed = &struct {
-						At      time.Time `json:"at"`
-						Error   string    `json:"error"`
-						Version int64     `json:"version"`
-					}{At: at.UTC(), Error: "build_failed", Version: v.Version}
+		for i := range vs {
+			v := &vs[i]
+			// The heads carry no report. The two places that need one read the row: the failure the page shows, and a restore that died, which
+			// the owed rule tells apart from one that was refused.
+			isShownFailure := v.State == "failed" && out.Failed == nil && (out.Current == nil || v.Version > out.Current.Version)
+			if isShownFailure || rules.Retriable(*v) {
+				full, found, err := g.CatalogVersionGet(v.Version)
+				if err != nil {
+					return err
 				}
+				if found {
+					v.Report = full.Report
+				}
+			}
+			if v.State == "staged" {
+				out.Building = true
+			}
+			// The newest failed version newer than the current one is the one the page shows; an older one is history.
+			if isShownFailure {
+				at := v.CreatedAt
+				if v.RetiredAt != nil {
+					at = *v.RetiredAt
+				}
+				out.Failed = &struct {
+					At      time.Time `json:"at"`
+					Error   string    `json:"error"`
+					Version int64     `json:"version"`
+				}{At: at.UTC(), Error: rules.BuildCode(*v), Version: v.Version}
+			}
+		}
+		if bad := rules.Swapped(vs); bad != nil && haveCur {
+			full, found, err := g.CatalogVersionGet(bad.Version)
+			if err != nil {
+				return err
+			}
+			if found {
+				// What the undone release had added to the never-proxied list, which the version that is current again does not have.
+				out.RestoreOwed = &struct {
+					NeverProxiedMissing gen.CatalogCount `json:"never_proxied_missing"`
+				}{NeverProxiedMissing: gen.CatalogCount(decodeReport(full.Report).NoRedirect.Added.Count)}
 			}
 		}
 		stats, err := g.CatalogSourceStats()
@@ -258,7 +284,15 @@ func (s *Server) GetCatalogStatus(ctx context.Context, _ gen.GetCatalogStatusReq
 			if err != nil {
 				return err
 			}
-			if haveAccepted && havePrev {
+			if !haveAccepted || !havePrev {
+				continue
+			}
+			// The worker restores nothing of a source that is off (6.5), so its button would only ever fail.
+			src, found, err := g.CatalogSourceGet(id)
+			if err != nil {
+				return err
+			}
+			if found && src.Enabled {
 				row := gen.CatalogRestoreSource{Source: gen.CatalogSourceId(id), Replaces: accepted.ID, PersonOnly: true}
 				row.Leaves = decodeCounts(prev.Counts).NeverProxiedLeaving
 				out.RestoreSources = append(out.RestoreSources, row)
@@ -758,7 +792,7 @@ func (s *Server) RestoreCatalog(ctx context.Context, req gen.RestoreCatalogReque
 	// `replaces` means something only for the three sources a person decides. Anywhere else it would be a free member of the params, so that the
 	// same restore asked with different values would be different digests and the worker would run several restores back to back (15.1: one open
 	// ask per identity).
-	if replaces != uuid.Nil && !personOnly(src) {
+	if replaces != uuid.Nil && !rules.PersonOnly(src) {
 		return nil, errValidation("replaces", "not_applicable")
 	}
 	// A pointer, because omitempty never omits an array type: the pair restore must store {} and not the nil uuid, so that the worker can tell
@@ -774,11 +808,23 @@ func (s *Server) RestoreCatalog(ctx context.Context, req gen.RestoreCatalogReque
 	err = s.catalogWrite(ctx, func(g catalogTx) error {
 		if src == "" {
 			// By state: a window of the newest rows loses the previous version after enough failed builds, which is when the way back is needed.
-			_, has, err := g.CatalogVersionInState("previous")
+			prev, havePrev, err := g.CatalogVersionInState("previous")
 			if err != nil {
 				return err
 			}
-			if !has {
+			cur, haveCur, err := g.CatalogVersionInState("current")
+			if err != nil {
+				return err
+			}
+			if !havePrev || !haveCur {
+				return errConflict(httpx.CodeNothingToRestore)
+			}
+			// A previous version whose sources are all the current one's, or all out of reach, would be accepted here and refused by the worker.
+			back, err := rules.PairReturns(g, prev.Inputs, cur.Inputs)
+			if err != nil {
+				return err
+			}
+			if len(back) == 0 {
 				return errConflict(httpx.CodeNothingToRestore)
 			}
 		} else {
@@ -786,8 +832,18 @@ func (s *Server) RestoreCatalog(ctx context.Context, req gen.RestoreCatalogReque
 			if err != nil {
 				return httpx.Internal()
 			}
-			if _, ok := reg.Get(src); !ok {
+			def, ok := reg.Get(src)
+			if !ok {
 				return errNotFound()
+			}
+			row, found, err := g.CatalogSourceGet(src)
+			if err != nil {
+				return err
+			}
+			// A geoip source goes back through its bundle row on the Updates page, and a source that is off stays as it is (6.5): the worker
+			// would end either request `nothing_to_restore`.
+			if (def.Class != source.ClassFilters && def.Class != source.ClassServices) || !found || !row.Enabled {
+				return errConflict(httpx.CodeNothingToRestore)
 			}
 			acc, _, err := g.CatalogRevisionInState(src, "accepted")
 			if err != nil {
@@ -802,7 +858,7 @@ func (s *Server) RestoreCatalog(ctx context.Context, req gen.RestoreCatalogReque
 			}
 			// A person decides these three: the request names the revision it replaces, so a second admin's stale page cannot restore over a
 			// revision that was accepted in the meantime.
-			if personOnly(src) && (replaces == uuid.Nil || replaces != acc.ID) {
+			if rules.PersonOnly(src) && (replaces == uuid.Nil || replaces != acc.ID) {
 				return errConflict(httpx.CodeRevisionState)
 			}
 		}

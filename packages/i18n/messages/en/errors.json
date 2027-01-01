@@ -88,6 +88,7 @@
   "bundle_state": "The state of this bundle does not allow that. Refresh the list.",
   "kind_refused": "This kind of bundle is not accepted this way.",
   "below_min_version": "This bundle's version is below the lowest allowed one and is not accepted.",
+  "rollback_open": "A rollback of this kind is already waiting or running. Wait for it to end.",
   "upload_open": "You already have an open upload. Continue it or cancel it.",
   "upload_too_large": "The file is larger than 256 MiB. Import it with the host tool.",
   "no_space": "The panel has no room for it. The file is held and checked again later.",

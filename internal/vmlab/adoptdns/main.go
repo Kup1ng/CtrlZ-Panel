@@ -5,7 +5,8 @@
 //	adoptdns --case NAME [--interval 1s] [--for 5h] [--once] < plan.json >> dns.tsv
 //
 // A plan may also ask for the kind cat, a name the loaded catalogue blocks, and give a node a free address, which adds the
-// stream free/ok of the free DNS; the scenario nodesfirst does both, adopt neither.
+// stream free/ok of the free DNS; the scenario nodesfirst does both, adopt neither. It may name further kinds too, names under
+// KIND.SUFFIX whose answer changes with what the run does to the nodes: the scenario firstcat asks svc, gov and red.
 //
 // Each row is SECONDS<TAB>NODE<TAB>PROTO<TAB>KIND<TAB>NAME<TAB>RCODE<TAB>ANSWER. Every name is asked once, so that the
 // analytics rows of the window can be matched to the questions one to one. A question is asked once too: a UDP answer with
@@ -29,6 +30,8 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -50,6 +53,8 @@ type plan struct {
 	Nodes  []planNode `json:"nodes"`
 	// Catalog adds the kind cat: names under cat.SUFFIX, which a filter of the loaded catalogue blocks.
 	Catalog bool `json:"catalog,omitempty"`
+	// Extra are further kinds, each asked like blk and ok: names under KIND.SUFFIX.
+	Extra []string `json:"extra,omitempty"`
 }
 
 type planNode struct {
@@ -67,6 +72,9 @@ const (
 	// are no rows of the customer's analytics.
 	protoFree = "free"
 )
+
+// extraKind is what a further kind of a plan may be: one label of a name, so that it cannot split a row or a name.
+var extraKind = regexp.MustCompile(`^[a-z]{1,12}$`)
 
 // ports are where a node takes plain DNS, DoT and DoH.
 type ports struct{ plain, dot, doh int }
@@ -122,6 +130,14 @@ func newProber(stdin io.Reader, label string, out, errs io.Writer, at ports) (*p
 	if label == "" || pl.SNI == "" || !strings.HasPrefix(pl.Path, "/") || pl.Suffix == "" || len(pl.Nodes) == 0 || net.ParseIP(pl.Source) == nil {
 		return nil, errors.New("the case, the server name, the DoH path, the suffix, the source address and the nodes are all needed")
 	}
+	// A kind asked twice would be two streams that no row could tell apart.
+	taken := []string{kindBlocked, kindAllowed, kindCatalog, protoFree}
+	for _, k := range pl.Extra {
+		if !extraKind.MatchString(k) || slices.Contains(taken, k) {
+			return nil, errors.New("a further kind of the plan is not one label of small letters of its own")
+		}
+		taken = append(taken, k)
+	}
 	roots := x509.NewCertPool()
 	if !roots.AppendCertsFromPEM([]byte(pl.CA)) {
 		return nil, errors.New("the plan holds no CA certificate")
@@ -136,6 +152,7 @@ func (p *prober) streams(fn func(n planNode, proto, kind string)) {
 	if p.plan.Catalog {
 		kinds = append(kinds, kindCatalog)
 	}
+	kinds = append(kinds, p.plan.Extra...)
 	for _, n := range p.plan.Nodes {
 		for _, proto := range []string{"plain", "dot", "doh"} {
 			for _, kind := range kinds {

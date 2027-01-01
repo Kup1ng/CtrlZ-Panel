@@ -30,6 +30,13 @@ import (
 // clock never enters a version. The signature is proved against the installed root before anything is kept, so a catalog_key the root
 // does not name, or a root that has expired, publishes nothing, and nothing in the tree has changed when it fails.
 func (e *Engine) Publish(ctx context.Context, kind Kind, dir string, m *Manifest) (uint64, error) {
+	return e.publish(ctx, kind, dir, m, nil)
+}
+
+// publish is Publish with the time the content went into use: nil for new content, which goes into use now, and the replaced version's time
+// for a signing again, which changes no content. The pages read activated_at as the age of what is in use, and a later activation is what
+// ends the note of a rollback that did not go back (6.2 item 5).
+func (e *Engine) publish(ctx context.Context, kind Kind, dir string, m *Manifest, since *time.Time) (uint64, error) {
 	spec, ok := specOf(classOrNone(kind))
 	if !ok || !spec.Published {
 		return 0, ErrPublishKind
@@ -150,7 +157,11 @@ func (e *Engine) Publish(ctx context.Context, kind Kind, dir string, m *Manifest
 			return err
 		}
 		moved = true
-		return tx.BundleActivate(kn, int64(version), now)
+		at := now
+		if since != nil {
+			at = *since
+		}
+		return tx.BundleActivate(kn, int64(version), at)
 	})
 	if err != nil {
 		if moved {

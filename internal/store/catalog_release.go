@@ -257,6 +257,16 @@ func (g GlobalTx) CatalogVersionInState(state string) (CatalogVersion, bool, err
 	return v, ok, err
 }
 
+const qCatalogReleasedSince = `SELECT EXISTS (SELECT 1 FROM ctrlz.catalog_versions WHERE trigger = $1 AND state <> 'failed' AND released_at > $2)`
+
+// CatalogReleasedSince says whether a version of one trigger went into use after at, whatever replaced it since: a later build retires a
+// restore, and the restore still happened. A version marked failed after its release is one the nodes never got. Rows are kept 90 days.
+func (g GlobalTx) CatalogReleasedSince(trigger string, at time.Time) (bool, error) {
+	var ok bool
+	err := g.tx.QueryRow(g.ctx, qCatalogReleasedSince, trigger, at).Scan(&ok)
+	return ok, sanitize(err)
+}
+
 // CatalogVersionsLive reads the `current` and `previous` versions, newest first. They are what a restore, the retention of revisions and the alerts
 // are judged against, and a window of the newest versions is not the way to find them: every failed build adds a row above them (the database allows one
 // of each, so the limit is a bound and not a cut).

@@ -399,6 +399,30 @@ runs_release "$old"
 [ "$(admin_row)" = "$row" ] || fail "the admin row changed or is gone after the rollback"
 [ "$(ch "SELECT sum(n) FROM ctrlz_meta.upgrade_smoke")" = 42 ] || fail "a ClickHouse row written before or after the upgrade is gone after the rollback"
 
+# --- a repeat of `ctrlz install` over a damaged file that a container binds (p6-ops 9.3). It puts the release's file back by a rename, so
+# the running container still holds the file it was started with, until `host-compose.sh remount` makes that one service again. Docker decides
+# both halves, and the tests of the install drive them with a fake.
+say "remount after a bound file is replaced"
+rdir="$releases/$old"
+caddyfile="$rdir/deploy/compose/caddy/Caddyfile"
+mark="# upgrade-smoke remount mark"
+cp "$caddyfile" "$work/Caddyfile.new"
+printf '\n%s\n' "$mark" >>"$work/Caddyfile.new"
+mv "$work/Caddyfile.new" "$caddyfile"
+bound_mark() { dc exec -T caddy grep -qF "$mark" /etc/caddy/Caddyfile </dev/null; }
+# The exec itself works, so the grep below answers about the file and not about the container.
+dc exec -T caddy test -f /etc/caddy/Caddyfile </dev/null || fail "caddy holds no Caddyfile"
+if bound_mark; then fail "the running caddy already reads the renamed Caddyfile: a repeat install would need no remount"; fi
+unbound_ids() { for s in hub api admin worker postgres clickhouse valkey-api valkey-admin; do cid "$s"; done; }
+others_before=$(unbound_ids)
+caddy_before=$(cid caddy)
+sh "$rdir/scripts/host-compose.sh" remount caddy >"$work/verb.out" 2>&1 </dev/null || { tail -n 40 "$work/verb.out" | mask >&2; fail "host-compose.sh remount caddy failed"; }
+[ "$(cid caddy)" != "$caddy_before" ] || fail "remount did not make caddy again"
+[ "$(unbound_ids)" = "$others_before" ] || fail "remount made more than caddy again"
+until_ok "caddy reading the replaced Caddyfile after remount" bound_mark
+up_release "$old"
+healthy "$old"
+
 # The verb a restore of a kept release uses, and the removal of the failed release's images as the tool does it after a rollback.
 hold_analytics "$old"
 run_step migrate-analytics:old

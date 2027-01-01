@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# The setup of the hand-made old panel and of the live nodes on it, which the scenarios `adopt` and `nodesfirst` share: the
-# panel of the owner's commit built offline on the panel machine, the two nodes of the live build enrolled on it, one customer
-# with an Endpoint, and the client that asks both nodes every second. Each of them sources it after faultlib.sh and
-# adoptnodes.sh. It writes down and judges nothing.
+# The setup of the hand-made old panel and of the live nodes on it, which the scenarios `adopt`, `nodesfirst` and `firstcat`
+# share: the panel of the owner's commit built offline on the panel machine, the two nodes of the live build enrolled on it, one customer
+# with an Endpoint, and the client that asks both nodes every second; and, at the end, the commands of the conversion, which
+# `adopt` and `firstcat` run. Each of them sources it after faultlib.sh and adoptnodes.sh. It writes down and judges nothing.
 # shellcheck disable=SC2034
 
 # The old panel of the lab is under the names of scripts/adoptlab, and a node of the live panel has its DNS address on its main
@@ -162,9 +162,11 @@ SH
 }
 
 # The release of this tree under a root over the old panel's own policy and catalog keys, and that root installed where the
-# server holds its own: the old panel takes the node bundle of the live build under it.
+# server holds its own: the old panel takes the node bundle of the live build under it. Beside it goes catalog-keys.json, as
+# on the server: the closed list of who may sign a data bundle. The conversion carries that file and does not make it, and a
+# worker without it refuses every catalogue bundle as `signature`, with a line in its log and nothing else to see.
 adopt_release_build() {
-  local f
+  local f panel offline
   rm -rf "$WORK/keys-pub"
   mkdir -p "$WORK/keys-pub"
   for f in policy_key_pub catalog_key_pub; do
@@ -173,8 +175,15 @@ adopt_release_build() {
   "$HERE/lab-release.sh" build --out "$REL" --host-pubs "$WORK/keys-pub" >&2
   vm panel "mkdir -p $RD"
   vm_put panel "$REL/root.json" "$RD/root.json"
+  "$REL/tools/mkreserved" --keyid "$WORK/keys-pub/catalog_key_pub" --out "$WORK/keys-pub/catalog-keyid"
+  panel=$(cat "$WORK/keys-pub/catalog-keyid")
+  offline=$(cat "$REL/firstcat/catalog-keyid")
+  jq -n --arg p "$panel" --arg o "$offline" '{panel: [$p], offline: [$o]}' >"$WORK/keys-pub/catalog-keys.json"
+  vm_put panel "$WORK/keys-pub/catalog-keys.json" "$RD/catalog-keys.json"
   vms panel "$RD" <<'SH'
+set -e
 install -D -m 0644 -o root -g root "$1/root.json" /etc/ctrlz/trust/root.json
+install -m 0644 -o root -g root "$1/catalog-keys.json" /etc/ctrlz/trust/catalog-keys.json
 sync
 SH
 }
@@ -226,3 +235,39 @@ hub_port() { # ROLE
 }
 # adopt_settle: the panel is healthy again, or 300 s have passed and the snapshot shows what is not.
 adopt_settle() { ag panel settle 300 || log "the panel did not settle"; }
+
+# ---- the conversion, shared with the scenario firstcat ---------------------------------------------------------------------
+# The release is put on the panel and the tool taken out to its place as an operator does.
+step_release() {
+  vm_put panel "$REL/panel.ctrlz" "$RD/panel.ctrlz"
+  vm_put panel "$REL/ctrlz-host" "$RD/ctrlz-host"
+  vms panel "$RD" <<'SH'
+install -m 0755 -o root -g root "$1/ctrlz-host" /usr/local/sbin/ctrlz
+sync
+SH
+}
+# adopt_tool NAME ARGS...: a command of the operator; its words go to a file and its exit status is a fact.
+adopt_tool() {
+  local name=$1 rc=0
+  shift
+  vm panel "sudo -n /usr/local/sbin/ctrlz adopt $*" >"$OUT/adopt/$ADOPT_CASE/$name.out" 2>&1 || rc=$?
+  adopt_fact "${name}_exit" "$rc"
+}
+adopt_prepare() {
+  # Both nodes hold their connection and have sent a Heartbeat, which the check of prepare asks for.
+  ag panel wait-nodes "${IP4[node1]}" "${IP4[node2]}" || log "the two nodes are not both there before prepare"
+  adopt_tool prepare prepare "$RD/panel.ctrlz"
+}
+# The nodes come back by themselves after a case, within the pause of their own retries.
+adopt_peers() { adopt_fact peers "$(ag panel wait-peers "${IP4[node1]}" "${IP4[node2]}")"; }
+# The status can be asked through a lost connection, so a session that ssh drops is asked again.
+adopt_wait() {
+  local i rc=255
+  for i in 1 2 3; do
+    rc=0
+    vm panel "sudo -n /usr/local/sbin/ctrlz adopt status --wait" >"$OUT/adopt/$ADOPT_CASE/status.out" 2>&1 || rc=$?
+    [ "$rc" = 255 ] || break
+    wait_ssh panel 300
+  done
+  adopt_fact status_exit "$rc"
+}

@@ -109,3 +109,32 @@ func TestInstallRefusesAProfileTheMemoryDoesNotAllow(t *testing.T) {
 		t.Errorf("a repair install over a server that runs small on 5925 MiB is refused: %v", r)
 	}
 }
+
+// A compose.env is kept by install, so a --profile it does not hold would change nothing: refused under its own code. A second SSH
+// port and a port other than 22 are refused, 22 alone and an unknown set are not. Mutations: either refusal removed, or the profile
+// judged on a host with no compose.env.
+func TestInstallRefusesAKeptProfileAndAClosedSSHPort(t *testing.T) {
+	with := func(mut func(*InstallFacts)) *Refusal {
+		f := goodInstall()
+		mut(&f)
+		return Install(f)
+	}
+	for name, c := range map[string]struct {
+		mut  func(*InstallFacts)
+		code int
+	}{
+		"another profile":   {func(f *InstallFacts) { f.ComposeEnv, f.KeptProfile, f.Profile = true, "small", "mini" }, CodeProfileKept},
+		"no kept profile":   {func(f *InstallFacts) { f.ComposeEnv, f.Profile = true, "mini" }, CodeProfileKept},
+		"the same profile":  {func(f *InstallFacts) { f.ComposeEnv, f.KeptProfile, f.Profile = true, "small", "small" }, 0},
+		"no compose.env":    {func(f *InstallFacts) { f.Profile = "mini" }, 0},
+		"port 2222":         {func(f *InstallFacts) { f.SSHPorts = []int{2222} }, CodeSSHPort},
+		"ports 22 and 2222": {func(f *InstallFacts) { f.SSHPorts = []int{22, 2222} }, CodeSSHPort},
+		"port 22":           {func(f *InstallFacts) { f.SSHPorts = []int{22} }, 0},
+		"no port read":      {func(f *InstallFacts) { f.SSHUnread = true }, 0},
+	} {
+		r := with(c.mut)
+		if (r == nil) != (c.code == 0) || (r != nil && r.Code != c.code) {
+			t.Errorf("%s: %v, want code %d", name, r, c.code)
+		}
+	}
+}

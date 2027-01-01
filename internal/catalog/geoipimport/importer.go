@@ -38,6 +38,7 @@ import (
 	"github.com/Kup1ng/CtrlZ-Panel/internal/appclock"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/catalog/fetcher"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/catalog/parse"
+	"github.com/Kup1ng/CtrlZ-Panel/internal/catalog/rules"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/catalog/source"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/geoip"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/logattr"
@@ -521,12 +522,12 @@ func (im *Importer) judge(root *os.Root, tmps *tmpSet, staged map[geoip.Kind]sta
 
 	// A person decides these.
 	if im.licenceChanged(snap, text) {
-		v.hold("licence")
+		v.hold(rules.HoldLicence)
 	}
 	if snap.active == nil {
 		e4, e6 := im.src.ExpectModes["ir_ipv4"], im.src.ExpectModes["ir_ipv6_64s"]
 		if geoip.CheckRange(space, e4.Min, e4.Max, e6.Min, e6.Max) != nil {
-			v.hold("range")
+			v.hold(rules.HoldRange)
 		}
 		return v, nil
 	}
@@ -539,23 +540,23 @@ func (im *Importer) judge(root *os.Root, tmps *tmpSet, staged map[geoip.Kind]sta
 	for _, k := range kinds() {
 		a, err := geoip.OpenActive(im.dir, geoip.FileName(k, hex.EncodeToString(snap.active[k].sha)), k)
 		if err != nil {
-			v.hold("uncompared") // the files of the active rows are gone: nothing to compare with (10.1)
+			v.hold(rules.HoldUncompared) // the files of the active rows are gone: nothing to compare with (10.1)
 			return v, nil
 		}
 		actives[k] = a
 	}
 	for _, k := range kinds() {
 		if geoip.CheckNodeCount(k, actives[k].Reader.Metadata.NodeCount, readers[k].Reader.Metadata.NodeCount) != nil {
-			v.hold("size")
+			v.hold(rules.HoldSize)
 		}
 	}
 	old, err := geoip.IRSpace(actives[geoip.KindCountry].Reader)
 	if err != nil {
-		v.hold("uncompared")
+		v.hold(rules.HoldUncompared)
 		return v, nil
 	}
 	if geoip.CheckCoverage(old, space) != nil {
-		v.hold("coverage")
+		v.hold(rules.HoldCoverage)
 	}
 	return v, nil
 }

@@ -20,6 +20,8 @@ import {
   nodeKindState,
   nodeRootStatus,
   orderedClasses,
+  rollbackFailed,
+  rollbackRunning,
   sizeParts,
   rotationCommands,
   trustLevel,
@@ -118,6 +120,11 @@ describe("bundles", () => {
     for (const kind of ["filters", "services", "geoip", "dnsroot"] as const) expect(canActivate({kind, state: "staged"}), `${kind} staged`).toBe(false);
   });
 
+  it("offers no rollback for services, whose sources a person returns one at a time in the Catalogue", () => {
+    const active = bundle({kind: "services", version: 5, state: "active"});
+    expect(canRollback(active, [active, bundle({kind: "services", version: 4, state: "previous"})])).toBe(false);
+  });
+
   it("rolls back only an active row of a kind with an importer, and only with a previous row to go back to", () => {
     const active = bundle({kind: "geoip", version: 5, state: "active"});
     const previous = bundle({kind: "geoip", version: 4, state: "previous"});
@@ -129,6 +136,26 @@ describe("bundles", () => {
     expect(canRollback(root, [root, bundle({kind: "dnsroot", version: 8, state: "previous"})])).toBe(false);
     // A previous row of another kind is not this kind's.
     expect(canRollback(active, [active, bundle({kind: "filters", version: 3, state: "previous"})])).toBe(false);
+  });
+
+  // Catches a page that shows one class's failed rollback over another kind, any error as a failed rollback, or a kind that has no rollback.
+  it("tells a failed rollback from the class row of the same kind only", () => {
+    const failed = [row({class: "geoip", rollback_error: "root_expired"}), row({class: "filters", last_error: "unreachable"}), row({class: "services", rollback_error: "held"})];
+    expect(rollbackFailed("geoip", failed)).toBe(true);
+    expect(rollbackFailed("filters", failed)).toBe(false);
+    expect(rollbackFailed("services", failed)).toBe(false);
+    expect(rollbackFailed("geoip", [row({class: "geoip"})])).toBe(false);
+    expect(rollbackFailed("geoip", undefined)).toBe(false);
+  });
+
+  // Catches a page that keeps Rollback on while one runs, turns it off for another kind, or reads a failed one as running.
+  it("tells a running rollback from the class row of the same kind only", () => {
+    const running = [row({class: "geoip", rollback_running: true}), row({class: "filters", rollback_error: "held"}), row({class: "services", rollback_running: true})];
+    expect(rollbackRunning("geoip", running)).toBe(true);
+    expect(rollbackRunning("filters", running)).toBe(false);
+    expect(rollbackRunning("services", running)).toBe(false);
+    expect(rollbackFailed("geoip", running)).toBe(false);
+    expect(rollbackRunning("geoip", undefined)).toBe(false);
   });
 
   it("groups by kind in the order of the kinds, newest version first, and leaves empty kinds out", () => {

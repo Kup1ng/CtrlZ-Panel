@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -105,7 +106,8 @@ func TestRollbackRequestGoesToTheImporter(t *testing.T) {
 	imp := &recImporter{kind: signv1.Kind_KIND_FILTERS, rb: updates.Activated(41)}
 	k := newKit(t, func(c *updates.Config) { c.Importers = []updates.Importer{imp} })
 	ok := k.request("rollback", "filters", "", 0)
-	noImp := k.request("rollback", "services", "", 0)
+	noImp := k.request("rollback", "geoip", "", 0)
+	services := k.request("rollback", "services", "", 0)
 	root := k.request("rollback", "dnsroot", "", 0)
 	k.tick()
 	if got := k.result(ok); got != "ok" || imp.rbn != 1 {
@@ -117,22 +119,182 @@ func TestRollbackRequestGoesToTheImporter(t *testing.T) {
 	if got := k.result(noImp); got != "no_importer" {
 		t.Fatalf("result %q, want no_importer", got)
 	}
+	// The answer is all the page needs (GET /updates reads it); the class's own state does not change.
+	if st := k.db.class("geoip"); st.LastError != "" || st.Failures != 0 {
+		t.Fatalf("class row %+v: a rollback nothing could do", st)
+	}
+	// Services goes back source by source, by a person (p6-catalog 6.5): the importer would change nothing.
+	if got := k.result(services); got != "kind_refused" {
+		t.Fatalf("result %q for services, want kind_refused", got)
+	}
 	if got := k.result(root); got != "kind_refused" {
 		t.Fatalf("result %q: the root zone has no previous content to go back to", got)
 	}
 }
 
-func TestRollbackThatTheImporterRefusesIsRecorded(t *testing.T) {
-	imp := &recImporter{kind: signv1.Kind_KIND_FILTERS, rb: updates.Failed(updates.CodeImportFailed)}
+// hookImporter is a geoip importer whose rollback does what a test says while the worker holds the claim.
+type hookImporter struct {
+	rollbacks int
+	during    func() (updates.Result, error)
+}
+
+func (h *hookImporter) Kind() updates.Kind { return signv1.Kind_KIND_GEOIP }
+func (h *hookImporter) Import(context.Context, fs.FS, *updates.Manifest, updates.Origin) (updates.Result, error) {
+	return updates.Unchanged(), nil
+}
+func (h *hookImporter) Rollback(context.Context) (updates.Result, error) {
+	h.rollbacks++
+	return h.during()
+}
+
+// While the importer runs, the request says `running` and no failure word: GET /updates reads the row during the whole run, which is a
+// full build and can take minutes (P6FIX-C2-1). Mutation: the claim writes import_failed, so a healthy rollback is shown as failed.
+func TestARollbackSaysRunningWhileTheImporterRuns(t *testing.T) {
+	imp := &hookImporter{}
 	k := newKit(t, func(c *updates.Config) { c.Importers = []updates.Importer{imp} })
-	id := k.request("rollback", "filters", "", 0)
-	k.tick()
-	if got := k.result(id); got != "import_failed" {
-		t.Fatalf("result %q", got)
+	id := k.request("rollback", "geoip", "", 0)
+	var during string
+	imp.during = func() (updates.Result, error) {
+		k.db.mu.Lock()
+		defer k.db.mu.Unlock()
+		during = k.result(id)
+		return updates.Activated(41), nil
 	}
-	// The refusal is the request's answer. It is not a try of the class: the failures and the error are the source's (O3b-r1-3).
-	if st := k.db.class("filters"); st.LastError != "" || st.Failures != 0 || st.LastOKAt != nil {
-		t.Fatalf("class row %+v: a rollback must leave the try, success and failure columns alone", st)
+	k.tick()
+	if during != store.RollbackRunning {
+		t.Fatalf("the request said %q while the importer ran, want %q", during, store.RollbackRunning)
+	}
+	if got := k.result(id); got != "ok" {
+		t.Fatalf("result %q, want ok", got)
+	}
+}
+
+// A worker stopped inside the importer leaves the claim. The next pass answers it import_failed and does not run it again: a second
+// rollback goes back a second step. Mutations: nothing closes the claim (the page says running until the row is deleted); the claim is
+// taken up again (two rollbacks).
+func TestARollbackLeftByAStoppedWorkerIsClosedAndNotRunAgain(t *testing.T) {
+	imp := &hookImporter{}
+	k := newKit(t, func(c *updates.Config) { c.Importers = []updates.Importer{imp} })
+	id := k.request("rollback", "geoip", "", 0)
+	ctx, stop := context.WithCancel(t.Context())
+	defer stop()
+	imp.during = func() (updates.Result, error) {
+		stop()
+		return updates.Result{}, context.Canceled
+	}
+	_ = k.eng.Tick(ctx)
+	if got := k.result(id); got != store.RollbackRunning {
+		t.Fatalf("a stopping worker wrote %q", got)
+	}
+	k.build(func(c *updates.Config) { c.Importers = []updates.Importer{imp} })
+	k.tick()
+	if got := k.result(id); got != "import_failed" || imp.rollbacks != 1 {
+		t.Fatalf("result %q after %d rollbacks, want import_failed after 1", got, imp.rollbacks)
+	}
+}
+
+// A worker that takes the lease while the first one's importer still runs closes the claim; the first one's answer is the true one and
+// replaces it. Mutation: the answer is written only over `running`, so a rollback that went back stays `import_failed`.
+func TestARollbackThatFinishedAfterItsClaimWasClosedSaysWhatItDid(t *testing.T) {
+	imp := &hookImporter{}
+	k := newKit(t, func(c *updates.Config) { c.Importers = []updates.Importer{imp} })
+	id := k.request("rollback", "geoip", "", 0)
+	imp.during = func() (updates.Result, error) {
+		k.db.mu.Lock()
+		defer k.db.mu.Unlock()
+		for i := range k.db.requests {
+			if k.db.requests[i].ID == id {
+				k.db.requests[i].ResultCode = "import_failed"
+			}
+		}
+		return updates.Activated(41), nil
+	}
+	k.tick()
+	if got := k.result(id); got != "ok" {
+		t.Fatalf("result %q, want ok", got)
+	}
+}
+
+// Signing the active content again changes no content, so the new version keeps the time the content went into use. GET /updates drops the
+// note of a rollback that did not go back when a bundle went into use after it (6.2 item 5): with a new time here, a geoip rollback that
+// failed would look done as soon as the worker signed the same bad month again (P6FIX-S2-2). Mutation: the signing activates at now.
+func TestSigningAgainAfterAFailedRollbackKeepsTheTimeOfTheContent(t *testing.T) {
+	imp := &hookImporter{during: func() (updates.Result, error) { return updates.Failed(updates.CodeFilesMissing), nil }}
+	k := newKit(t, func(c *updates.Config) {
+		c.Importers = []updates.Importer{imp}
+		c.Resign = map[updates.Kind]updates.ResignCheck{signv1.Kind_KIND_GEOIP: func(context.Context, updates.Kind, string) error { return nil }}
+	})
+	v1, err := k.eng.Publish(t.Context(), signv1.Kind_KIND_GEOIP, publishDir(t, map[string]string{"country.mmdb": "one"}), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	first, _ := k.db.bundle("geoip", int64(v1))
+	k.clock.Add(time.Hour)
+	id := k.request("rollback", "geoip", "", 0)
+	k.tick()
+	if got := k.result(id); got != "files_missing" {
+		t.Fatalf("result %q, want files_missing", got)
+	}
+	k.clock.Add(46 * 24 * time.Hour)
+	k.tick()
+	again, ok := k.db.bundle("geoip", int64(v1)+1)
+	if !ok || again.State != "active" {
+		t.Fatalf("rows %+v, want the content signed again", k.db.bundlesOf("geoip"))
+	}
+	if first.ActivatedAt == nil || again.ActivatedAt == nil || !again.ActivatedAt.Equal(*first.ActivatedAt) {
+		t.Fatalf("activated_at %v after the signing, want %v", again.ActivatedAt, first.ActivatedAt)
+	}
+}
+
+// A rollback that did not go back is the request's answer, which GET /updates reads (6.2 item 5). The class's row holds the state of the
+// class, so the rollback writes nothing on it, whatever it holds. It fails when the failure goes into last_error: over a version that waits
+// for a person (the page loses held_reason and the decision no longer clears the row), over the failure of a publish (the repair no longer
+// clears it and update_failed stays open), or when the failures, the age of the source or the version in use move.
+func TestARollbackThatDidNotGoBackLeavesTheClassRowAlone(t *testing.T) {
+	answers := map[string]struct {
+		rb     updates.Result
+		rbErr  error
+		answer string
+	}{
+		"failed":               {rb: updates.Failed(updates.CodeFilesMissing), answer: "files_missing"},
+		"publish refused":      {rb: updates.Failed(updates.CodeRootExpired), answer: "root_expired"},
+		"nothing to go back":   {rb: updates.Held("nothing_to_restore"), answer: "held"},
+		"the importer errored": {rbErr: errors.New("importer down"), answer: "import_failed"},
+	}
+	starts := map[string]store.UpdateClass{
+		"a clean class":    {},
+		"a held version":   {LastError: "held", AvailableNote: "size"},
+		"a failed publish": {Failures: 1, LastError: "import_failed"},
+	}
+	for name, c := range answers {
+		for from, start := range starts {
+			t.Run(name+" over "+from, func(t *testing.T) {
+				imp := &recImporter{kind: signv1.Kind_KIND_GEOIP, rb: c.rb, rbErr: c.rbErr}
+				k := newKit(t, func(cfg *updates.Config) { cfg.Importers = []updates.Importer{imp} })
+				st := k.db.status["geoip"]
+				st.LastError, st.AvailableNote, st.Failures = start.LastError, start.AvailableNote, start.Failures
+				k.db.status["geoip"] = st
+				id := k.request("rollback", "geoip", "", 0)
+				_ = k.eng.Tick(t.Context())
+				if got := k.result(id); got != c.answer {
+					t.Fatalf("result %q, want %q", got, c.answer)
+				}
+				got := k.db.class("geoip")
+				if got.LastError != start.LastError || got.AvailableNote != start.AvailableNote || got.Failures != start.Failures || got.LastOKAt != nil || got.ActiveVersion != nil {
+					t.Fatalf("class row %+v, want it as it was: %+v", got, start)
+				}
+				// What the row waits for still reaches it: the person's decision, or the repair of the publish.
+				if err := k.eng.SettleDecided(t.Context(), signv1.Kind_KIND_GEOIP, 0, ""); err != nil {
+					t.Fatal(err)
+				}
+				if err := k.eng.SettleRepaired(t.Context(), signv1.Kind_KIND_GEOIP, 7, false); err != nil {
+					t.Fatal(err)
+				}
+				if got := k.db.class("geoip"); got.LastError != "" || got.AvailableNote != "" || got.Failures != 0 || got.ActiveVersion == nil || *got.ActiveVersion != 7 {
+					t.Fatalf("class row after the decision and the repair: %+v", got)
+				}
+			})
+		}
 	}
 }
 

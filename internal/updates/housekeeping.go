@@ -418,7 +418,8 @@ func (e *Engine) resignKind(ctx context.Context, root *signv1.Root, k Kind) erro
 		// The owner's check said no: the content is not what it must be, so nothing new is signed. The class's own alerts say why.
 		return nil
 	}
-	_, err = e.Publish(ctx, k, dir, &Manifest{})
+	// The files are those of the active version, so the new one is in use since the same time (publish).
+	_, err = e.publish(ctx, k, dir, &Manifest{}, active.ActivatedAt)
 	return err
 }
 

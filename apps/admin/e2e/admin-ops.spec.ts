@@ -1,6 +1,6 @@
 import {alertFixture, nodeFixture} from "@ctrlz/api-client/testing/adminFixtures.ts";
 import {createNodeMock} from "@ctrlz/api-client/testing/nodeMock.ts";
-import {acmeSettingsFixture} from "@ctrlz/api-client/testing/opsFixtures.ts";
+import {acmeSettingsFixture, bundleFixture} from "@ctrlz/api-client/testing/opsFixtures.ts";
 import {createOpsMock} from "@ctrlz/api-client/testing/opsMock.ts";
 import type {Page} from "@playwright/test";
 import {expect, test} from "@ctrlz/ui/testing/guard.ts";
@@ -10,7 +10,8 @@ import {adm, allowAdminErrors, err, gotoShell, LANGS, openAdmin, opsText, typeCo
 // p6-ops 10.2 (package O14): the Updates, Bundles, Trust and Certificates pages, the page upload, the ACME settings and the Versions tab of a node,
 // in mock mode (spec 17.1) on the model of the routes O13 will build (`api-client/testing/opsMock.ts`). Every case runs in both languages. The
 // guarantees under test: Fetch now is `admin-fresh` and only for a class with a source; the certificate class has no switch of its own; the upload
-// sends 1 MiB chunks in order and continues from where the server is after a lost connection; Revoke lists every row the reason takes and
+// sends 1 MiB chunks in order and continues from where the server is after a lost connection, and a result that arrives after the dialog was
+// closed is still shown; a rollback that did not happen is said where it was asked; Revoke lists every row the reason takes and
 // says to revoke a stolen node first; Retire says what is left; Issue is closed with its reason in words; and a Versions row gives the exact
 // command only when there is something to run.
 
@@ -115,6 +116,78 @@ for (const {lang, dir} of LANGS) {
       await page.getByTestId("bundle-confirm").click();
       await expect(page.getByTestId("bundle-xray-5")).toHaveAttribute("data-state", "active");
       expect(w.ops.state.writes).toContain("POST /bundles/{id}:activate");
+    });
+
+    // Catches a dialog that reads the result only in the run that sent the file: reopened during the check it showed "being checked", then nothing.
+    for (const {name, error, shows} of [
+      {name: "refused", error: "signature" as const, shows: "upload-failed"},
+      {name: "taken", error: null, shows: "upload-taken"},
+    ]) {
+      test(`Upload: opened again while the file is being checked, the dialog shows that it was ${name}`, async ({page, context, baseURL}) => {
+        const w = world({upload: {id: "00000000-0000-4000-8000-000000000e01", size_bytes: 5, sha256: "a".repeat(64), next_chunk: 1, state: "received", created_at: new Date().toISOString()}, uploadError: error, uploadChecksLeft: 2});
+        await openAdmin(context, baseURL, {handlers: w.handlers});
+        await goto(page, "/updates?dialog=bundleUpload", "pages.updates.title");
+        await expect(page.getByTestId("upload-checking")).toBeVisible();
+        await expect(page.getByTestId(shows)).toBeVisible({timeout: 15_000});
+        if (error) await expect(page.getByTestId(shows)).toContainText(O(`lastError.${error}`));
+        await expect(page.getByTestId("upload-checking")).toHaveCount(0);
+      });
+    }
+
+    // Catches a refusal that is kept nowhere once the dialog was closed before the check ended.
+    test("Upload: a refusal that came while the dialog was closed is told at the next opening", async ({page, context, baseURL}) => {
+      const w = world({upload: {id: "00000000-0000-4000-8000-000000000e02", size_bytes: 5, sha256: "b".repeat(64), next_chunk: 1, state: "failed", error_code: "no_space", created_at: new Date().toISOString()}});
+      await openAdmin(context, baseURL, {handlers: w.handlers});
+      await goto(page, "/updates?dialog=bundleUpload", "pages.updates.title");
+      await expect(page.getByTestId("upload-last-failed")).toContainText(O("lastError.no_space"));
+      await expect(page.getByTestId("upload-pick")).toBeEnabled();
+    });
+
+    test("Upload: a failed read of the earlier upload is said, with a retry", async ({page, context, baseURL}) => {
+      const w = world();
+      await openAdmin(context, baseURL, {handlers: {...w.handlers, "GET /bundle-uploads": err(503, "service_unavailable")}});
+      await goto(page, "/updates?dialog=bundleUpload", "pages.updates.title");
+      await expect(page.getByTestId("bundle-upload").getByTestId("refresh-failed")).toBeVisible({timeout: 15_000});
+    });
+
+    // Catches a page that leaves the toast "rollback asked" as the last word: the request's result is read by no route.
+    test("Bundles: a rollback that did not go back is said above its kind and on the Updates page", async ({page, context, baseURL}) => {
+      const w = world({rollbackFails: true});
+      await openAdmin(context, baseURL, {handlers: w.handlers});
+      await goto(page, "/updates/bundles", "pages.bundles.title");
+      await expect(page.getByTestId("rollback-failed-geoip")).toHaveCount(0);
+      await page.getByTestId("bundle-rollback-geoip-9").click();
+      await expect(page.getByTestId("bundle-effect")).toHaveAttribute("data-effect", "rollback_geoip");
+      await page.getByTestId("bundle-confirm").click();
+      await expect(page.getByTestId("rollback-failed-geoip")).toContainText(O("bundles.rollback.failedTitle", {name: O("kinds.geoip")}), {timeout: 20_000});
+      await expect(page.getByTestId("bundle-geoip-9")).toHaveAttribute("data-state", "active");
+      await goto(page, "/updates", "pages.updates.title");
+      await expect(page.getByTestId("class-rollback-geoip")).toContainText(O("updates.row.rollbackFailed"));
+    });
+
+    // Catches a page that calls a rollback in progress failed, or leaves Rollback on so that a second one is asked.
+    test("Bundles: a rollback that still runs is said as running, with Rollback off and no failure", async ({page, context, baseURL}) => {
+      const w = world({rollbackRuns: true});
+      await openAdmin(context, baseURL, {handlers: w.handlers});
+      await goto(page, "/updates/bundles", "pages.bundles.title");
+      await page.getByTestId("bundle-rollback-geoip-9").click();
+      await page.getByTestId("bundle-confirm").click();
+      await expect(page.getByTestId("rollback-running-geoip")).toContainText(O("bundles.rollback.runningTitle", {name: O("kinds.geoip")}), {timeout: 20_000});
+      await expect(page.getByTestId("bundle-rollback-geoip-9")).toBeDisabled();
+      await expect(page.getByTestId("rollback-failed-geoip")).toHaveCount(0);
+      await goto(page, "/updates", "pages.updates.title");
+      await expect(page.getByTestId("class-rollback-running-geoip")).toContainText(O("updates.row.rollbackRunning"));
+      await expect(page.getByTestId("class-rollback-geoip")).toHaveCount(0);
+    });
+
+    // Catches a Rollback on services, which changes nothing, and a row that names no other way back.
+    test("Bundles: services has no Rollback and links to the Catalogue", async ({page, context, baseURL}) => {
+      const w = world();
+      w.ops.state.bundles.push(bundleFixture("services", 12, {state: "active"}), bundleFixture("services", 11, {state: "previous"}));
+      await openAdmin(context, baseURL, {handlers: w.handlers});
+      await goto(page, "/updates/bundles", "pages.bundles.title");
+      await expect(page.getByTestId("bundle-services-restore")).toHaveAttribute("href", `/${lang}/catalog`);
+      await expect(page.getByTestId("bundle-rollback-services-12")).toHaveCount(0);
     });
 
     test("Certificates: Revoke lists every row a key compromise takes and says to revoke a stolen node first", async ({page, context, baseURL}) => {

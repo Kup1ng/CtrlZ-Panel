@@ -205,7 +205,7 @@ func usage(env Env) int {
 	fmt.Fprintln(env.Stderr, "       ctrlz-host rotate backup-sign | rotate hub-identity [--yes]")
 	fmt.Fprintln(env.Stderr, "       ctrlz-host keys status | keys declare-lost DOMAIN --key-number N")
 	fmt.Fprintln(env.Stderr, "       ctrlz-host rekey DOMAIN [--yes] [--new-key] [--early] [--no-backup] [--new-root] [--end-claim-links]")
-	fmt.Fprintln(env.Stderr, "       ctrlz-host install [--check|--restore] --root-hash H [--root FILE] --hub-host A,B [--panel-host H] [--admin-host H] [--admin-username NAME] [--profile mini|small|standard] [--ntp a,b] FILE")
+	fmt.Fprintln(env.Stderr, "       ctrlz-host install [--check|--restore] --root-hash H [--root FILE] --hub-host A,B [--panel-host H] [--admin-host H] [--admin-username NAME] [--profile mini|small|standard] [--ntp a,b|none] FILE")
 	fmt.Fprintln(env.Stderr, "       ctrlz-host firewall apply | doctor | status | restore-closed")
 	fmt.Fprintln(env.Stderr, "       ctrlz-host admin reset-password|reset-totp|unlock --user NAME | admin sms pending|confirm PROVIDER --hint H --fingerprint F|discard PROVIDER")
 	fmt.Fprintln(env.Stderr, "       ctrlz-host backup run wal|base|clickhouse|nightly | status | verify | init | recipients | keygen | pull")

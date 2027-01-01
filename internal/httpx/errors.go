@@ -155,6 +155,7 @@ const (
 	CodeBundleState      = "bundle_state"
 	CodeKindRefused      = "kind_refused"
 	CodeBelowMinVersion  = "below_min_version"
+	CodeRollbackOpen     = "rollback_open"
 	CodeUploadOpen       = "upload_open"
 	CodeUploadTooLarge   = "upload_too_large"
 	CodeNoSpace          = "no_space"

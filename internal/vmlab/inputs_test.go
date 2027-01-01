@@ -716,8 +716,9 @@ func buildLabRelease(t *testing.T, extra []string, args ...string) (labRelease, 
 		}
 	}
 	mk([]string{"images", "images-next", "debs", "kinds/filters", "kinds/services", "kinds/geoip", "kinds/unbound", "kinds/os_debs", "kinds/os-bad", "kinds/os-cut",
-		"kinds/unbound-new", "kinds/unbound-bad", "prebuilt/node", "prebuilt/node-next", "prebuilt/node-up", "prebuilt/xray", "prebuilt/xray-next"},
-		map[string]string{
+		"kinds/unbound-new", "kinds/unbound-bad", "prebuilt/node", "prebuilt/node-next", "prebuilt/node-up", "prebuilt/xray", "prebuilt/xray-next",
+		"firstcat/held", "firstcat/first", "firstcat/second", "firstcat/buildfail"},
+		map[string]string{"firstcat/probe-service": "made-probe\n",
 			"release-info.json": "{}", "THIRD_PARTY_NOTICES": "x", "dnsroot/root.zone": "z", "dnsroot/dns-root-data.deb": "d",
 			"prebuilt/node.version": "202612171200\n", "prebuilt/node-next.version": "202612171201\n",
 			"prebuilt/xray.version": "202612171200\n", "prebuilt/xray-next.version": "202612171201\n",
@@ -874,8 +875,8 @@ func TestLabReleaseCheckNamesTheMissingPiece(t *testing.T) {
 		}
 		writeExec(t, gone, string(b))
 	}
-	// The two sets of the scenario osupgrade are directories of lab-inputs.sh like the rest.
-	for _, dir := range []string{"kinds/os-bad", "kinds/os-cut"} {
+	// The two sets of the scenario osupgrade and the bases of the scenario firstcat are directories of lab-inputs.sh like the rest.
+	for _, dir := range []string{"kinds/os-bad", "kinds/os-cut", "firstcat/held", "firstcat/first", "firstcat/second", "firstcat/buildfail"} {
 		if err := os.Rename(l.inputs+"/"+dir, l.inputs+"/gone"); err != nil {
 			t.Fatal(err)
 		}
@@ -1050,8 +1051,8 @@ func TestEveryRootCommandOfTheLabSaysItIsOnline(t *testing.T) {
 			}
 		}
 	}
-	if runner != 3 || ceremony != 5 {
-		t.Errorf("%d root commands of the runner and %d of the ceremony were found, want 3 and 5: the pattern no longer reads them", runner, ceremony)
+	if runner != 4 || ceremony != 5 {
+		t.Errorf("%d root commands of the runner and %d of the ceremony were found, want 4 and 5: the pattern no longer reads them", runner, ceremony)
 	}
 }
 
@@ -1076,9 +1077,17 @@ func TestLabReleaseTakesTheRootOfTheOfflineMachine(t *testing.T) {
 	if got := strings.TrimSpace(mustRead(t, l.rel+"/ROOTHASH")); got != hex.EncodeToString(sum[:]) {
 		t.Errorf("ROOTHASH %q is not of the offline root.json", got)
 	}
-	signed := 0
+	signed, others := 0, 0
 	for _, line := range strings.Split(mustRead(t, l.log), "\n") {
 		if !strings.HasPrefix(line, "ctrlz-root ") {
+			continue
+		}
+		// The one other root of a build is the throwaway one behind the wrong-key file of firstcat (firstcat_bundles): it
+		// signs that file and nothing of the release.
+		if strings.Contains(line, "/other-root/") || strings.Contains(line, "/other-root ") {
+			if strings.HasPrefix(line, "ctrlz-root sign-manifest ") {
+				others++
+			}
 			continue
 		}
 		if !strings.HasPrefix(line, "ctrlz-root sign-manifest ") {
@@ -1093,8 +1102,66 @@ func TestLabReleaseTakesTheRootOfTheOfflineMachine(t *testing.T) {
 			}
 		}
 	}
-	if signed == 0 {
-		t.Error("nothing was signed by ctrlz-root")
+	if signed == 0 || others != 1 {
+		t.Errorf("%d files signed with the offline root and %d with another, want some and 1", signed, others)
+	}
+}
+
+// The six files of the scenario firstcat. The four bases are bundles of the base alone, numbered upwards in the order held, first,
+// second, buildfail. The wrong-key file is `first` signed and checked against a second root with that root's catalogue key, and
+// the expired one is made by the lab's maker from a build of `first`; both are numbered above the four.
+//
+// Mutations that fail it: a base built without --base-only, which `build dir` refuses ("holds no source"); two bases built from
+// one --highest, so that a panel takes the second as a version conflict; the wrong-key file signed with the release's key; a
+// firstcat file left in the directory of a run before.
+func TestLabReleaseMakesTheSixFilesOfTheFirstCatalogueScenario(t *testing.T) {
+	l := newLabRelease(t)
+	want := []string{"buildfail.ctrlz", "catalog-keyid", "expired.ctrlz", "first.ctrlz", "held.ctrlz", "probe-service", "second.ctrlz", "wrong-key.ctrlz"}
+	if got := l.names(t, l.rel+"/firstcat"); !slices.Equal(got, want) {
+		t.Fatalf("REL/firstcat holds %v, want %v", got, want)
+	}
+	highest := map[string][]string{}
+	var baseOnly, otherSigns []string
+	from := regexp.MustCompile(`build dir --kind services --from \S+/firstcat/(\w+) .*--highest (\d+)`)
+	var expire, keyid string
+	for _, line := range strings.Split(mustRead(t, l.log), "\n") {
+		if m := from.FindStringSubmatch(line); m != nil {
+			highest[m[1]] = append(highest[m[1]], m[2])
+			if !strings.HasSuffix(line, " --base-only") {
+				t.Errorf("a base of firstcat built without --base-only: %s", line)
+			}
+		} else if strings.Contains(line, "--base-only") {
+			baseOnly = append(baseOnly, line)
+		}
+		if strings.HasPrefix(line, "ctrlz-root sign-manifest ") && strings.Contains(line, "/other-root/") {
+			otherSigns = append(otherSigns, line)
+		}
+		if strings.HasPrefix(line, "mkreserved --expire ") {
+			expire = line
+		}
+		if strings.HasPrefix(line, "mkreserved --keyid ") {
+			keyid = line
+		}
+	}
+	// The fake numbers a build one above its --highest, and 202612170000 for none.
+	wantHighest := map[string][]string{"held": {"0"}, "first": {"202612170000", "202612170003", "202612170004"},
+		"second": {"202612170001"}, "buildfail": {"202612170002"}}
+	if !maps.EqualFunc(highest, wantHighest, slices.Equal[[]string]) {
+		t.Errorf("the bases were built above %v, want %v", highest, wantHighest)
+	}
+	if len(baseOnly) != 0 {
+		t.Errorf("--base-only on another bundle: %v", baseOnly)
+	}
+	if len(otherSigns) != 1 || !strings.Contains(otherSigns[0], "other-root/catalog_offline.key") || !strings.Contains(otherSigns[0], "other-root/root.json") ||
+		strings.Count(otherSigns[0], "--key ") != 1 {
+		t.Errorf("the second root signed %v", otherSigns)
+	}
+	if !strings.Contains(expire, "/expired-services ") || !strings.Contains(expire, "catalog_offline.key") || strings.Contains(expire, "other-root") {
+		t.Errorf("the expired file was made by %q", expire)
+	}
+	// The id of the key that signs the night's file, from its public half: not of the second root, and no private file.
+	if !strings.Contains(keyid, "/catalog_offline.key.pub ") || strings.Contains(keyid, "other-root") || !strings.HasSuffix(keyid, "/firstcat/catalog-keyid") {
+		t.Errorf("the key id was read by %q", keyid)
 	}
 }
 

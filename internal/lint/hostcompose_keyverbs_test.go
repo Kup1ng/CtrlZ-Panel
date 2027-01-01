@@ -41,6 +41,10 @@ func TestHostComposeKeyVerbs(t *testing.T) {
 		{args: []string{"keytool-counts"}, prefix: "ctrlz-rekey-run-", after: []string{"rekey", "key-counts", "user_totp"}},
 		{args: []string{"key-recreate", "api"}, after: []string{"up", "-d", "--no-deps", "--force-recreate", "--wait", "--wait-timeout", "300", "api"}},
 		{args: []string{"key-recreate", "worker"}, after: []string{"up", "-d", "--no-deps", "--force-recreate", "--wait", "--wait-timeout", "300", "worker"}},
+		// The verb of a repeat install: the services that bind the release directory are made anew, and no dependency of theirs.
+		{args: []string{"remount", "caddy"}, after: []string{"up", "-d", "--no-deps", "--force-recreate", "caddy"}},
+		{args: []string{"remount", "caddy", "hub", "postgres", "clickhouse", "valkey-api", "valkey-admin"},
+			after: []string{"up", "-d", "--no-deps", "--force-recreate", "caddy", "hub", "postgres", "clickhouse", "valkey-api", "valkey-admin"}},
 	}
 	for _, c := range cases {
 		t.Run(strings.Join(c.args, " "), func(t *testing.T) {
@@ -78,6 +82,7 @@ func TestHostComposeKeyVerbsRefuse(t *testing.T) {
 		{"keytool-counts", "user_totp"}, {"key-verbs", "x"},
 		{"key-recreate"}, {"key-recreate", "rekey"}, {"key-recreate", "hub"}, {"key-recreate", "postgres"}, {"key-recreate", "api", "admin"},
 		{"key-recreate", "--build"},
+		{"remount"}, {"remount", "api"}, {"remount", "worker"}, {"remount", "caddy", "migrate"}, {"remount", "--build"}, {"remount", "caddy hub"},
 	} {
 		t.Run(strings.Join(args, " "), func(t *testing.T) {
 			r := runScript(t, scriptSpec{args: args, mode: "ok"})

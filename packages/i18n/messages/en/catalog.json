@@ -60,13 +60,23 @@
     }
   },
   "requestErrors": {
-    "catalog_build_failed": "The build failed or its checks refused the release. Nothing was changed.",
-    "crashed": "The worker stopped in the middle of the build.",
-    "files_missing": "A source has lost files that the build needs. Fetch it again or switch it off.",
+    "nothing_to_restore": "There is nothing to go back to. Nothing was changed.",
+    "revision_state": "The sources changed after this page was read. Reload the page and try again.",
+    "build_failed": "The build failed or its checks refused the release. Nothing was changed.",
     "base_missing": "There is no accepted base, so nothing can be built.",
-    "gate_refused": "A line of the gate marked as stopping a release failed.",
-    "import_failed": "A source file could not be read.",
+    "files_missing": "A source has lost files that the build needs. Fetch it again or switch it off.",
+    "bad_request": "The worker could not read the request.",
+    "internal": "The worker could not start what was asked. Try again later.",
+    "interrupted": "The worker restarted while it was on this request. Look at the status, and ask again if nothing changed.",
     "unknown": "The request ended with a reason this page has no words for."
+  },
+  "buildErrors": {
+    "crashed": "The worker stopped in the middle of the build.",
+    "build_error": "The build stopped on an error. The version in use did not change.",
+    "build_timeout": "The build took longer than its limit. The version in use did not change.",
+    "gate_refused": "A line of the gate marked as stopping a release failed.",
+    "node_refused": "Nodes could not apply this version, so it was taken out of use.",
+    "unknown": "The version failed for a reason this page has no words for."
   },
   "domainRefused": {
     "denylist": "It is on the infrastructure denylist.",
@@ -87,7 +97,7 @@
     },
     "owed": {
       "title": "A restore is owed",
-      "text": "{count, plural, one {# never-proxied name is} other {# never-proxied names are}} missing from the set that was swapped back. The worker restores by itself; this stays until a new version is released."
+      "text": "{count, plural, one {# never-proxied name is} other {# never-proxied names are}} missing from the set that was swapped back. The worker restores what it can by itself; this stays until a new version is released."
     },
     "held": {
       "title": "{count, plural, one {# source waits} other {# sources wait}} for you",
@@ -130,13 +140,14 @@
     "restore": {
       "open": "Restore previous",
       "title": "Go back to the previous version?",
-      "text": "A new version is built from the revisions that version used, and released. Version {version} stays in the list. The sources below go back; the rest stay as they are.",
+      "text": "A new version is built from the revisions that version used, and released. Version {version} stays in the list. The sources below go back and their newer revisions are rejected; the rest stay as they are.",
       "personOnly": "A source that can take never-proxied names with it goes back only from its own row below, where you see how many leave.",
+      "nothing": "Nothing would go back: no source that this button may return differs between the current version and version {version}. A source that is switched off, or whose earlier revision is gone or rejected, stays as it is.",
       "confirm": "Restore"
     },
     "restoreSources": {
       "title": "Go back one source",
-      "text": "Its newest earlier revision becomes the accepted one, and the one in use is rejected.",
+      "text": "Its newest earlier revision becomes the accepted one, and the one in use is rejected. A base is not rejected: the one in use is kept as the earlier one.",
       "leaves": "{count, plural, one {# never-proxied name leaves} other {# never-proxied names leave}} at most",
       "leavesUnknown": "The number of never-proxied names that leave is not known",
       "open": "Restore"
@@ -304,8 +315,8 @@
       "too_large": "The file is larger than the limit.",
       "bad_file": "The file is not in the expected form.",
       "import_failed": "The file could not be read.",
-      "held": "A new revision is held for you.",
       "no_space": "There is no room for another set of files.",
+      "clock_wrong": "The panel's clock is wrong, so the source's certificate could not be checked.",
       "empty": "The file has no entries.",
       "size": "The size changed too much.",
       "churn": "Too many names changed.",
@@ -315,7 +326,6 @@
       "uncompared": "There is nothing to compare with.",
       "coverage": "The coverage changed too much.",
       "base": "The base waits for a person.",
-      "files_missing": "Files of the accepted revision are missing.",
       "unknown": "The reason has no words here."
     }
   },

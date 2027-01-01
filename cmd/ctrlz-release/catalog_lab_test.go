@@ -644,3 +644,59 @@ func TestTheFixtureBaseSuitsASeededPanel(t *testing.T) {
 		}
 	}
 }
+
+// The base of real size is a base directory, and every step of the build machine takes it as it takes the private one of the night:
+// fetch and check with --base-only, then build dir with --base-only, through the wiring of the lab binary.
+//
+// Mutations that fail it: a directory that holds a file the base reader does not know; a base the offline judgement refuses with
+// the floors on; a flag that is taken and ignored.
+func TestARealSizeBaseGoesTheWayOfTheNight(t *testing.T) {
+	seed := filepath.Join("..", "..", "migrations", "seed")
+	tmp := t.TempDir()
+	run := func(args ...string) string {
+		t.Helper()
+		var stdout, stderr bytes.Buffer
+		if code := runWith(args, &stdout, &stderr, labNow, realDeps()); code != 0 {
+			t.Fatalf("%v: exit %d: %s", args[:3], code, stderr.String())
+		}
+		return stdout.String()
+	}
+	dir, in := filepath.Join(tmp, "base"), filepath.Join(tmp, "in")
+	report := run("catalog", "fixture", "--real-size", "first", "--seed", seed, "--suffix", "vmlab-faults.com", "--out", dir)
+	if !strings.Contains(report, "1016 services, 129900 never-proxied rows") {
+		t.Errorf("the report: %s", report)
+	}
+	run("catalog", "fetch", "--class", "services", "--base", dir, "--base-only", "--out", in)
+	run("catalog", "check", "--class", "services", "--base-only", "--dir", in)
+	bundle := filepath.Join(tmp, "bundle")
+	run("build", "dir", "--kind", "services", "--base-only", "--from", in, "--out", bundle)
+	if _, err := os.Stat(filepath.Join(bundle, "base", base.FileNoRedirect)); err != nil {
+		t.Fatalf("the bundle directory holds no never-proxied list: %v", err)
+	}
+}
+
+// Mutations that fail it: --real-size taken together with a class or a base, so that one of the two is silently dropped; a run
+// with no seed or no zone; an existing directory written over.
+func TestRealSizeRefusals(t *testing.T) {
+	seed := filepath.Join("..", "..", "migrations", "seed")
+	d := t.TempDir()
+	args := func(extra ...string) []string {
+		return append([]string{"fixture", "--out", filepath.Join(d, "x")}, extra...)
+	}
+	for _, a := range [][]string{
+		args("--real-size", "first", "--suffix", "vmlab-faults.com"),
+		args("--real-size", "first", "--seed", seed),
+		args("--suffix", "vmlab-faults.com", "--seed", seed, "--class", "services"),
+		args("--real-size", "first", "--seed", seed, "--suffix", "vmlab-faults.com", "--class", "services"),
+		args("--real-size", "first", "--seed", seed, "--suffix", "vmlab-faults.com", "--base", d),
+		args("--real-size", "other", "--seed", seed, "--suffix", "vmlab-faults.com"),
+		{"fixture", "--real-size", "first", "--seed", seed, "--suffix", "vmlab-faults.com", "--out", d},
+	} {
+		if err := cmdCatalog(context.Background(), a, io.Discard, labNow, realDeps()); err == nil {
+			t.Errorf("%v: no error", a)
+		}
+		if _, err := os.Stat(filepath.Join(d, "x")); err == nil {
+			t.Fatalf("%v: it wrote a directory", a)
+		}
+	}
+}

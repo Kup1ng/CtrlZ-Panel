@@ -557,6 +557,14 @@ var allowedEnvironmentAssignments = map[string]map[string]string{
 		`export PATH`:                           "the search path of an offline package install the host tool starts as root, a list of directories",
 		`export DEBIAN_FRONTEND=noninteractive`: "tells apt and dpkg not to ask a question; a switch and no credential",
 	},
+	"scripts/night/firstcat.sh": {
+		`db() { docker exec -u postgres -e PGOPTIONS='-c default_transaction_read_only=on' \`:                                                                                                        "the read-outs of the night: the session is read-only by this switch; no credential, and it ends with the one psql",
+		`probe_start() { mkdir -p $P; n=0; for h in "$D1" "$D2"; do n=$((n+1)); H=$h nohup timeout 7200 sh -c 'while :; do`:                                                                          "the night's probe: H is a node's DNS address for one loop that ends by itself after two hours; no credential",
+		`union all select 'rule', action, coalesce(target_kind,'-'), count(*), count(distinct tenant_id) from ctrlz.rules where enabled and action='redirect' group by 2,3`:                          "SQL in a here-document, read as shell text: a condition of a query and no assignment",
+		`union all select 'folder', action, coalesce(target_kind,'-'), count(*), count(distinct tenant_id) from ctrlz.rule_folders where action='redirect' group by 2,3`:                             "SQL in a here-document, read as shell text: a condition of a query and no assignment",
+		`union all select 'default', default_action, coalesce(default_target_kind,'-'), count(*), count(distinct tenant_id) from ctrlz.profile_options where default_action='redirect' group by 2,3`: "SQL in a here-document, read as shell text: a condition of a query and no assignment",
+		`printf '%s %s\n' "${m:-UNKNOWN}" "$(printf %s "$n" | LC_ALL=C tr -c '[:print:]' '?')"; done`:                                                                                                "the byte locale of one tr, which prints a file name of the inbox harmless; no credential",
+	},
 	"scripts/release-set.sh": {
 		`build) CGO_ENABLED=0 GOOS="$a" GOARCH="$b" GOAMD64=v1 go build -trimpath -tags= -o "$out/$d" "$c" </dev/null ;;`: "the cross-compile switches of one program of the release set, for the length of that build on the build machine; no credential",
 	},

@@ -1,6 +1,6 @@
 import {describe, expect, it} from "vitest";
 
-import {matchesUpload, sendFile, STALL_LIMIT, UploadStalled} from "./uploadMachine.ts";
+import {matchesUpload, sendFile, STALL_LIMIT, UploadStalled, uploadOutcome} from "./uploadMachine.ts";
 
 // p6-ops 10.2: the page upload sends 1 MiB chunks, each behind the fresh-code retry, and goes on from the chunk the server names.
 
@@ -143,5 +143,17 @@ describe("matchesUpload", () => {
     expect(matchesUpload({...open, state: "received"}, 10, SHA)).toBe(false);
     expect(matchesUpload({...open, state: "failed"}, 10, SHA)).toBe(false);
     expect(matchesUpload(null, 10, SHA)).toBe(false);
+  });
+});
+
+describe("uploadOutcome", () => {
+  // Catches a dialog that reads the newest row's state whatever upload it belongs to, and so shows an older file's refusal as this one's.
+  it("answers for the followed upload only", () => {
+    expect(uploadOutcome({id: "up-1", state: "failed"}, "up-1")).toBe("failed");
+    expect(uploadOutcome({id: "up-1", state: "taken"}, "up-1")).toBe("taken");
+    expect(uploadOutcome({id: "up-1", state: "received"}, "up-1")).toBe("checking");
+    expect(uploadOutcome({id: "up-0", state: "failed"}, "up-1")).toBe("checking");
+    expect(uploadOutcome(null, "up-1")).toBe("checking");
+    expect(uploadOutcome(undefined, null)).toBe("checking");
   });
 });

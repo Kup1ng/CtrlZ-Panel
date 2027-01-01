@@ -1624,8 +1624,11 @@ export interface paths {
         put?: never;
         /**
          * Go back to the previous version of a catalogue kind (p6-ops 6.2 item 5, 10.1)
-         * @description Only `filters`, `services` and `geoip` have an importer that can roll back; the id is the `active` row, and its `previous` row must exist.
-         *     Errors: `not_found`, `bundle_state`, `kind_refused`, `below_min_version`.
+         * @description Only `filters` and `geoip` can be rolled back here; the id is the `active` row, and its `previous` row must exist. `services` is refused: a
+         *     person returns its sources one at a time with `POST /catalog/versions:restore`. The route answers before the worker has run: while the
+         *     request waits or runs the class says `rollback_running` in `GET /updates`, and a rollback that did not go back is its `rollback_error`.
+         *     A second request of a kind while one waits or runs is refused.
+         *     Errors: `not_found`, `bundle_state`, `kind_refused`, `below_min_version`, `rollback_open`.
          */
         post: operations["rollbackBundle"];
         delete?: never;
@@ -4210,6 +4213,17 @@ export interface components {
             failures: number;
             last_error?: string;
             held_reason?: string;
+            /**
+             * @description True while the newest `:rollback` of the class waits for the worker or runs (p6-ops 6.2 item 5). Absent otherwise. `rollback_error` is
+             *     absent while it is true.
+             */
+            rollback_running?: boolean;
+            /**
+             * @description The answer of the newest `:rollback` of the class when it did not go back, or did not finish (p6-ops 6.2 item 5). Absent when none was
+             *     asked in the last 30 days, when it went back, while it waits or runs, or when newer content of the class has gone into use since. A
+             *     signing again of the same content is no newer content.
+             */
+            rollback_error?: string;
         };
         UpdatesView: {
             items: components["schemas"]["UpdateRow"][];
@@ -4577,6 +4591,13 @@ export interface components {
             restore_owed?: {
                 never_proxied_missing: components["schemas"]["CatalogCount"];
             };
+            /**
+             * @description What `POST /catalog/versions:restore` without a source would put back: the sources whose revision differs between the previous and the
+             *     current version and can still be returned to. Empty when there is no previous version or nothing would change; that request is then
+             *     answered 409 `nothing_to_restore`. The sources a person decides are never in it.
+             */
+            pair_sources: components["schemas"]["CatalogSourceId"][];
+            /** @description The sources that only a person puts back, one at a time, and that have a revision to go back to. */
             restore_sources: components["schemas"]["CatalogRestoreSource"][];
             nodes: components["schemas"]["CatalogNodeVersion"][];
         };

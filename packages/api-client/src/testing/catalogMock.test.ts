@@ -94,10 +94,10 @@ describe("requests, rebuild and restore", () => {
     expect((await m.send("POST /catalog/versions:rebuild", call("POST", "/catalog/versions:rebuild", {}))).status).toBe(202);
   });
   it("ends a request failed with the error of the worker", async () => {
-    const m = mock({requestError: "catalog_build_failed"});
+    const m = mock({requestError: "build_failed"});
     const id = ((await m.send("POST /catalog/versions:rebuild", call("POST", "/catalog/versions:rebuild", {}))).body as {request_id: string}).request_id;
     await m.send("GET /catalog/requests/{id}", call("GET", `/catalog/requests/${id}`));
-    expect((await m.send("GET /catalog/requests/{id}", call("GET", `/catalog/requests/${id}`))).body).toMatchObject({state: "failed", error: "catalog_build_failed"});
+    expect((await m.send("GET /catalog/requests/{id}", call("GET", `/catalog/requests/${id}`))).body).toMatchObject({state: "failed", error: "build_failed"});
   });
   it("takes the rows of a kept service only with the digest the admin saw, and then lists it no more", async () => {
     const m = mock();
@@ -128,7 +128,8 @@ describe("requests, rebuild and restore", () => {
     expect((await m.send("POST /catalog/versions:restore", call("POST", "/catalog/versions:restore", {source: "bootmortis", replaces: bootmortis.replaces}))).status).toBe(202);
     expect(code((await m.send("POST /catalog/versions:restore", call("POST", "/catalog/versions:restore", {source: "oisd/big"}))).body)).toBe("nothing_to_restore");
     const bare = mock();
-    bare.state.status.restore_sources = [];
+    // Sources a person returns are no part of the pair: with nothing else to put back, the pair restore is refused.
+    bare.state.status.pair_sources = [];
     expect(code((await bare.send("POST /catalog/versions:restore", call("POST", "/catalog/versions:restore", {}))).body)).toBe("nothing_to_restore");
   });
 });

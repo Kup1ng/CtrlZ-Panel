@@ -8,6 +8,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/Kup1ng/CtrlZ-Panel/internal/catalog/rules"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/catalog/source"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/store"
 )
@@ -21,13 +22,13 @@ const (
 	ReqRestore      = "restore"
 	ReqCheckDomains = "check_domains"
 
-	errNothingToRestore = "nothing_to_restore"
-	errRevisionState    = "revision_state"
-	errBuildFailed      = "build_failed"
-	errBaseMissing      = "base_missing"
-	errFilesMissing     = "files_missing"
-	errBadRequest       = "bad_request"
-	errInternal         = "internal"
+	errNothingToRestore = rules.RequestNothingToRestore
+	errRevisionState    = rules.RequestRevisionState
+	errBuildFailed      = rules.RequestBuildFailed
+	errBaseMissing      = rules.RequestBaseMissing
+	errFilesMissing     = rules.RequestFilesMissing
+	errBadRequest       = rules.RequestBadRequest
+	errInternal         = rules.RequestInternal
 )
 
 // maxRequestsPerStep bounds one pass: the rest wait for the next, which is within 15 s (6.1).

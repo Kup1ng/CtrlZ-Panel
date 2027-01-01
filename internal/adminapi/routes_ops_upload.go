@@ -75,8 +75,10 @@ func (s *Server) GetBundleUpload(ctx context.Context, _ gen.GetBundleUploadReque
 	return gen.GetBundleUpload200JSONResponse(uploadView(u)), nil
 }
 
-// StartBundleUpload is POST /bundle-uploads. The size is checked against the limit and against the free space of the inbox filesystem (the size
-// plus a tenth of the filesystem, 6.2 item 3) before a row exists; one open upload per admin is kept by the table.
+// StartBundleUpload is POST /bundle-uploads. The size is checked against the limit and against the free space of the inbox filesystem (twice the
+// size plus a tenth of the filesystem, 6.2 item 3) before a row exists; one open upload per admin is kept by the table. Twice, because the
+// import unpacks the file into the bundles tree, on the same volume, while the file is still in the inbox: with room for one copy only, the
+// whole upload ran and was then refused.
 func (s *Server) StartBundleUpload(ctx context.Context, req gen.StartBundleUploadRequestObject) (gen.StartBundleUploadResponseObject, error) {
 	if req.Body == nil {
 		return nil, httpx.BadRequest()
@@ -103,7 +105,7 @@ func (s *Server) StartBundleUpload(ctx context.Context, req gen.StartBundleUploa
 	if s.d.diskSpace != nil {
 		space = s.d.diskSpace
 	}
-	if free, total, ok := space(s.inbox.Name()); ok && free < uint64(size)+total/10 {
+	if free, total, ok := space(s.inbox.Name()); ok && free < 2*uint64(size)+total/10 {
 		return nil, httpx.New(http.StatusInsufficientStorage, httpx.CodeNoSpace)
 	}
 	var id uuid.UUID

@@ -89,8 +89,9 @@ type Result struct {
 	NotBefore time.Time
 	NotAfter  time.Time
 	Leaf      *x509.Certificate
-	// ChainPEM is the chain written again from the parsed certificates, so text between or after the blocks of the upload
-	// is never stored. Self-signed certificates after the leaf are left out (withoutRoots).
+	// ChainPEM is the verified path written again from the parsed certificates: the leaf, then its issuers in order,
+	// without the root (servedPath). Nothing else of the upload is kept, neither text between the blocks nor a
+	// certificate that is not on the path.
 	ChainPEM string
 }
 
@@ -229,7 +230,7 @@ func Check(chainPEM []byte, kind Kind, scope Scope, now time.Time, o Options) (R
 	for i, n := range leaf.DNSNames {
 		names[i] = strings.ToLower(n)
 	}
-	if !namesFit(kind, scope, names) {
+	if !namesFit(kind, scope, leaf.DNSNames, names) {
 		return Result{}, ErrInvalid
 	}
 	if o.KeyPublic != nil && !samePublicKey(leaf.PublicKey, o.KeyPublic) {
@@ -250,36 +251,15 @@ func Check(chainPEM []byte, kind Kind, scope Scope, now time.Time, o Options) (R
 		inter.AddCert(c)
 	}
 	// No DNSName here: the names were judged above by the rule of the kind, which a hostname check of one name cannot say.
-	if _, err := leaf.Verify(x509.VerifyOptions{Roots: roots, Intermediates: inter, CurrentTime: now, KeyUsages: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth}}); err != nil {
+	paths, err := leaf.Verify(x509.VerifyOptions{Roots: roots, Intermediates: inter, CurrentTime: now, KeyUsages: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth}})
+	if err != nil {
 		return Result{}, ErrNotPublic
 	}
-	return Result{Names: names, NotBefore: leaf.NotBefore, NotAfter: leaf.NotAfter, Leaf: leaf, ChainPEM: EncodeChain(withoutRoots(chain))}, nil
-}
-
-// withoutRoots drops the self-signed certificates that follow the leaf. A public CA's bundle often ends in its root, and the root is the
-// client's to hold: it is already in the system store, and the chain that goes to the nodes need not carry one. Nodes before T345F pinned
-// any self-signed CA of a bundle for their probes of the hub's zone, and a public root that expires or is replaced would then fail every
-// probe of the zone (T345F-SEC-R5-1); this stripping protects them until they upgrade. A node from T345F pins only the zone CA with its
-// name constraints (zonekeys.zoneCA), so the two rules are separate lines and neither makes the other redundant. The leaf stays whatever
-// it is.
-//
-// "Self-signed" is judged without the SHA-1 refusal of CheckSignatureFrom: an old root such as AddTrust or AAA is SHA-1 signed, and
-// CheckSignatureFrom(self) would call it not self-signed and keep it (T345F-SEC-R6-1). A cross-signed root has another issuer, so its
-// signature does not verify under its own key and it stays.
-func withoutRoots(chain []*x509.Certificate) []*x509.Certificate {
-	out := make([]*x509.Certificate, 0, len(chain))
-	for i, c := range chain {
-		if i > 0 && selfSigned(c) {
-			continue
-		}
-		out = append(out, c)
+	served := servedPath(paths, chain)
+	if served == nil {
+		return Result{}, ErrInvalid
 	}
-	return out
-}
-
-// selfSigned says the certificate is signed with its own key. CheckSignature, unlike CheckSignatureFrom, accepts a SHA-1 signature.
-func selfSigned(c *x509.Certificate) bool {
-	return bytes.Equal(c.RawSubject, c.RawIssuer) && c.CheckSignature(c.SignatureAlgorithm, c.RawTBSCertificate, c.Signature) == nil
+	return Result{Names: names, NotBefore: leaf.NotBefore, NotAfter: leaf.NotAfter, Leaf: leaf, ChainPEM: EncodeChain(served)}, nil
 }
 
 // samePublicKey compares the leaf's public key with a PKIX DER by encoding the leaf's the same way.
@@ -288,17 +268,14 @@ func samePublicKey(leafPub any, der []byte) bool {
 	return err == nil && bytes.Equal(got, der)
 }
 
-// namesFit is the name rule of 4.3. A wildcard leaf's names are exactly the three names of one live zone (they lie
-// inside that set and cover it); a panel or admin leaf covers its host.
-func namesFit(kind Kind, scope Scope, names []string) bool {
+// namesFit is the name rule of 4.3. A wildcard leaf's names are exactly the three names of one live zone
+// (exactZoneNames, on the names as written); a panel or admin leaf covers its host, on the lower-cased names.
+func namesFit(kind Kind, scope Scope, written, names []string) bool {
 	if len(names) == 0 {
 		return false
 	}
 	if kind == Wildcard {
-		return slices.ContainsFunc(scope.Zones, func(z string) bool {
-			want := ZoneNames(z)
-			return z != "" && covers(names, want) && inside(names, want)
-		})
+		return slices.ContainsFunc(scope.Zones, func(z string) bool { return z != "" && exactZoneNames(written, z) })
 	}
 	return scope.Host != "" && coversHost(names, scope.Host)
 }
@@ -334,16 +311,6 @@ func coversHost(sans []string, host string) bool {
 		}
 	}
 	return false
-}
-
-// inside says that every SAN is one of the wanted names, so a leaf that also names a host outside the zone is refused.
-func inside(sans, want []string) bool {
-	for _, s := range sans {
-		if !slices.Contains(want, s) {
-			return false
-		}
-	}
-	return true
 }
 
 // Row is a row of the certificates table as Choose reads it.

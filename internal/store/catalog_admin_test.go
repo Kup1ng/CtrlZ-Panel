@@ -4,6 +4,7 @@ import (
 	"context"
 	"slices"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 
@@ -300,6 +301,45 @@ func TestCatalogAdminVersionAndRequestReads(t *testing.T) {
 
 // The flag ends by itself 90 days after the last hit (8.5, D31). Mutations: `c.reregistered_at IS NOT NULL` for the service's flag flags adm-ir,
 // whose hit is 91 days old; the bare column in the domain read lists that old time; a shorter window loses adm-a's hit of 89 days.
+// What drops the note of a failed filters rollback (p6-ops 6.2 item 5), read as the admin role: a restore released since counts when later builds
+// have retired it, and not once it is marked failed. Mutations: only the current version looked at; the state, time or trigger not compared.
+func TestCatalogReleasedSince(t *testing.T) {
+	ctx, db := p6Setup(t)
+	worker := db.Store(ctx, t, store.RoleWorker)
+	admin := db.Store(ctx, t, store.RoleAdmin)
+	var restored int64
+	for _, trigger := range []string{"restore", "schedule", "schedule"} {
+		global(t, ctx, worker, func(g store.GlobalTx) error {
+			v := stage(t, g, trigger)
+			if trigger == "restore" {
+				restored = v
+			}
+			if err := g.CatalogVersionBuilt(v, []byte(`{}`), 1); err != nil {
+				return err
+			}
+			_, err := g.CatalogRelease(v, false)
+			return err
+		})
+	}
+	ask := func(trigger string, at time.Time, want bool) {
+		t.Helper()
+		global(t, ctx, admin, func(g store.GlobalTx) error {
+			if got, err := g.CatalogReleasedSince(trigger, at); err != nil || got != want {
+				t.Errorf("released since, %s at %v: %v %v, want %v", trigger, at, got, err, want)
+			}
+			return nil
+		})
+	}
+	before, after := time.Now().Add(-time.Hour), time.Now().Add(time.Hour)
+	ask("restore", before, true)
+	ask("restore", after, false)
+	ask("import", before, false)
+	if err := db.Exec(ctx, `UPDATE ctrlz.catalog_versions SET state = 'failed' WHERE version = $1`, restored); err != nil {
+		t.Fatal(err)
+	}
+	ask("restore", before, false)
+}
+
 func TestCatalogRegisteredAgainEndsAfterNinetyDays(t *testing.T) {
 	ctx, db := p6Setup(t)
 	seedCatalogRows(t, ctx, db)

@@ -80,6 +80,13 @@ export type UpdateRow = {
   last_error?: UpdateErrorCode | AcmeErrorCode;
   /** Why an importer holds a version (`held`), 64 bytes at most. */
   held_reason?: string;
+  /** The newest `:rollback` of the class waits for the worker or runs. A second one of the kind is refused (`rollback_open`). */
+  rollback_running?: boolean;
+  /**
+   * How the newest `:rollback` of the class ended when it did not go back, or did not finish. The route answered 202 before the worker ran, so this
+   * is where the page learns it. Absent while it waits or runs, when it went back and when newer content has gone into use since.
+   */
+  rollback_error?: string;
 };
 
 export type UpdatesView = {items: UpdateRow[]};
@@ -90,8 +97,11 @@ export type BundleKind = (typeof BUNDLE_KINDS)[number];
 
 /** The kinds the panel itself puts to work once they are imported (6.2 item 5). The others stay `staged` for the nodes to fetch. */
 export const DATA_BUNDLE_KINDS: readonly BundleKind[] = ["filters", "services", "geoip", "dnsroot"];
-/** `:rollback` is a request to an importer, and only these three have one (6.2 item 5); any other kind answers `kind_refused`. */
-export const ROLLBACK_BUNDLE_KINDS: readonly BundleKind[] = ["filters", "services", "geoip"];
+/**
+ * `:rollback` is a request to an importer, and only these two go back by it (6.2 item 5); any other kind answers `kind_refused`. The
+ * sources of `services` are returned one at a time on the Catalogue page, by a person.
+ */
+export const ROLLBACK_BUNDLE_KINDS: readonly BundleKind[] = ["filters", "geoip"];
 
 export const BUNDLE_STATES = ["staged", "active", "previous", "failed"] as const;
 export type BundleState = (typeof BUNDLE_STATES)[number];

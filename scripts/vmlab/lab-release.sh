@@ -29,6 +29,8 @@
 #                                    (deploy/docker/lab.Dockerfile) and the two web placeholder images
 #   inputs/debs/*.deb                the four pinned Docker packages and chrony and nftables with their closure (release-debs.sh)
 #   inputs/kinds/{filters,services,geoip}/   directories written by `ctrlz-release catalog fixture`
+#   inputs/firstcat/{held,first,second,buildfail}/   the bases of real size of the scenario firstcat, each the directory of
+#                                    `catalog fetch --base-only`, and inputs/firstcat/probe-service, the slug of its probe
 #   inputs/kinds/{unbound,os_debs}/  the .deb sets with apply-debs.sh and packages.txt
 #   inputs/kinds/{os-bad,os-cut}/    two more os_debs sets (the scenario osupgrade): a postinst that fails, and one that waits to be cut
 #   inputs/kinds/{unbound-new,unbound-bad}/   a higher revision of the Unbound package, and a higher one still whose resolver exits 1 (the
@@ -40,6 +42,8 @@
 #   inputs/prebuilt/node-up          a node bundle two versions higher, which only panel-next.ctrlz carries
 #   inputs/release-info-next.json, inputs/images-next/*.tar   the same for release 2: the next release name, and the images under it
 # The two reserved kinds (certs and images) are made here, once the root exists, by internal/vmlab/mkreserved.
+# REL/firstcat/ gets the six bundle files of the scenario firstcat, its probe service and the offline key's id (p6-ops 11.6.1); see
+# firstcat_bundles.
 set -Eeuo pipefail
 
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
@@ -64,6 +68,8 @@ mkdir -p "$out"
 REL=$(cd "$out" && pwd)
 INPUTS=${VMLAB_INPUTS:-$REL/inputs}
 ROOTTOOL="$REL/release-set/ctrlz-root" # the offline root program of the release set
+sign_root=""   # the root sign_pack signs and checks against when it is not the release's (the wrong-key file of firstcat)
+build_extra=() # options of `build dir` beyond the ones every bundle takes (make_bundle)
 
 cmd_tools() {
   mkdir -p "$REL/tools"
@@ -90,10 +96,10 @@ cmd_tools() {
 # sign_pack KIND DIR FILE KEYS...: sign DIR's unsigned manifest of KIND with the keys, write DIR/manifest.json, pack to FILE.
 sign_pack() { # KIND DIR FILE KEY...
   local kind=$1 dir=$2 file=$3; shift 3
-  local k args=()
+  local k args=() root=${sign_root:-$REL/root.json}
   for k in "$@"; do args+=(--key "$k"); done
-  "$ROOTTOOL" sign-manifest --root "$REL/root.json" --kind "$kind" "${args[@]}" --out "$dir/manifest.json" --i-understand-online "$dir.manifest.unsigned.json" >/dev/null &&
-  "$REL/tools/ctrlz-release" pack --dir "$dir" --root "$REL/root.json" --out "$file" >/dev/null
+  "$ROOTTOOL" sign-manifest --root "$root" --kind "$kind" "${args[@]}" --out "$dir/manifest.json" --i-understand-online "$dir.manifest.unsigned.json" >/dev/null &&
+  "$REL/tools/ctrlz-release" pack --dir "$dir" --root "$root" --out "$file" >/dev/null
 }
 
 # make_bundle KIND SRC DEST_DIR HIGHEST KEY...: build dir, sign, pack to DEST_DIR/KIND-VERSION.ctrlz (the name `build panel` demands of
@@ -104,7 +110,7 @@ make_bundle() {
   local v
   local d="$W/build-$kind-$highest-$$"
   rm -rf "$d" "$d.manifest.unsigned.json"
-  v=$("$REL/tools/ctrlz-release" build dir --kind "$kind" --from "$src" --out "$d" --highest "$highest" | sed -n 's/.*version \([0-9]*\),.*/\1/p')
+  v=$("$REL/tools/ctrlz-release" build dir --kind "$kind" --from "$src" --out "$d" --highest "$highest" "${build_extra[@]}" | sed -n 's/.*version \([0-9]*\),.*/\1/p')
   [ -n "$v" ] || die "build dir $kind printed no version"
   mkdir -p "$destdir"
   # `|| die`: bash switches errexit off inside the $(...) that every caller wraps this function in, so a failed sign or pack
@@ -136,6 +142,31 @@ make_prebuilt() {
   echo "$v"
 }
 
+# firstcat_bundles PUBS KEY: the files of the scenario firstcat in REL/firstcat. The four bases of real size as bundles of the
+# base alone, numbered upwards in the order held, first, second, buildfail, so that a panel takes each after the one before; and
+# two of `first` that no panel may take: one signed by the catalogue key of a second root, and one dated in the past. Both are
+# numbered above the others, so that the key and the date are their one fault.
+firstcat_bundles() {
+  local name pubs=$1 key=$2 out=$REL/firstcat from=$INPUTS/firstcat v=0
+  rm -rf "$out"; mkdir -p "$out"
+  build_extra=(--base-only)
+  for name in held first second buildfail; do
+    v=$(make_named services "$from/$name" "$out/$name.ctrlz" "$v" "$key")
+  done
+  # The second root exists for this one file and goes with the work directory, as the first root's keys do.
+  bash "$HERE/lab-root.sh" "$ROOTTOOL" "$pubs" "$W/other-root" --i-understand-online
+  sign_root=$W/other-root/root.json
+  v=$(make_named services "$from/first" "$out/wrong-key.ctrlz" "$v" "$W/other-root/catalog_offline.key")
+  sign_root=""
+  "$REL/tools/ctrlz-release" build dir --kind services --from "$from/first" --out "$W/expired-services" --highest "$v" "${build_extra[@]}" >/dev/null
+  build_extra=()
+  "$REL/tools/mkreserved" --expire "$W/expired-services" --root "$REL/root.json" --key "$key" --out "$out/expired.ctrlz"
+  # The scenario blocks this service in its profile before the first import.
+  cp "$from/probe-service" "$out/probe-service"
+  # The id the judge holds the night's file to (`signed by:` of bundle verify), worked out from the public half alone.
+  "$REL/tools/mkreserved" --keyid "$key.pub" --out "$out/catalog-keyid"
+}
+
 # need_inputs: everything of REL/inputs that `build` reads.
 need_inputs() {
   local need
@@ -143,7 +174,8 @@ need_inputs() {
               dnsroot/root.zone dnsroot/dns-root-data.deb prebuilt/node prebuilt/node-next prebuilt/node-up prebuilt/xray prebuilt/xray-next \
               prebuilt/node.version prebuilt/node-next.version prebuilt/node-up.version prebuilt/xray.version prebuilt/xray-next.version \
               prebuilt/node.manifest.unsigned.json prebuilt/node-next.manifest.unsigned.json prebuilt/node-up.manifest.unsigned.json \
-              prebuilt/xray.manifest.unsigned.json prebuilt/xray-next.manifest.unsigned.json; do
+              prebuilt/xray.manifest.unsigned.json prebuilt/xray-next.manifest.unsigned.json \
+              firstcat/held firstcat/first firstcat/second firstcat/buildfail firstcat/probe-service; do
     [ -e "$INPUTS/$need" ] || seam "$need (see the head of lab-release.sh)"
   done
 }
@@ -225,6 +257,7 @@ cmd_build() {
   rm -f "$more/reserved-certs.ctrlz" "$more/reserved-images.ctrlz"
   "$REL/tools/mkreserved" --kind certs --root "$REL/root.json" --key "$cat" --out "$more/reserved-certs.ctrlz"
   "$REL/tools/mkreserved" --kind images --root "$REL/root.json" --key "$r1" --key "$r2" --out "$more/reserved-images.ctrlz"
+  firstcat_bundles "$pubs" "$cat"
 
   # The panel tree carries the first of each of the six kinds, which step 6 of the install imports.
   local built first

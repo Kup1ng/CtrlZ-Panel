@@ -128,6 +128,7 @@ export const ERROR_CODES = [
   "bundle_state",
   "kind_refused",
   "below_min_version",
+  "rollback_open",
   "upload_open",
   "upload_too_large",
   "no_space",
@@ -200,7 +201,7 @@ export const P4_ERROR_CODES = ["fingerprint_mismatch","enrollment_state","key_re
  * The codes of p6-ops 10.1, written here with their texts before O13 brings the routes (and their `internal/httpx` constants) to this tree, as
  * the P4 codes were: the test against internal/httpx allows one of these that Go does not have yet, and holds the ones it has to the list.
  */
-export const P6_OPS_ERROR_CODES = ["class_fixed","class_offline_only","bundle_state","kind_refused","below_min_version","upload_open","upload_too_large","no_space","chunk_order","chunk_size","upload_hash","acme_eab_needed","caa_ca","caa_not_seen","terms_changed","acme_not_ready","order_open","domain_not_set","zone_not_live","test_wildcard_only","auto_off","revoke_uploaded","revoke_open","cert_not_servable","no_node_bundle"] as const;
+export const P6_OPS_ERROR_CODES = ["class_fixed","class_offline_only","bundle_state","kind_refused","below_min_version","rollback_open","upload_open","upload_too_large","no_space","chunk_order","chunk_size","upload_hash","acme_eab_needed","caa_ca","caa_not_seen","terms_changed","acme_not_ready","order_open","domain_not_set","zone_not_live","test_wildcard_only","auto_off","revoke_uploaded","revoke_open","cert_not_servable","no_node_bundle"] as const;
 
 /**
  * The codes of p6-catalog 15.3 that the admin catalogue routes answer, written here with their texts before A1 brings the routes (and their

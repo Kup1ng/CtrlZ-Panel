@@ -112,6 +112,36 @@ for (const {lang, dir} of LANGS) {
       await expect.poll(() => w.catalog.state.writes).toContain("POST /catalog/versions:restore");
     });
 
+    // The list is what the server says it would put back, not the rows a person returns one at a time.
+    test("Status: Restore previous lists the sources that go back", async ({page, context, baseURL}) => {
+      const w = world();
+      await openAdmin(context, baseURL, {handlers: w.handlers});
+      await goto(page, "/catalog");
+      await page.getByTestId("status-restore").click();
+      await expect(page.getByTestId("restore-list").getByRole("listitem")).toHaveText(["hagezi/pro"]);
+      await page.getByTestId("status-confirm").click();
+      await expect.poll(() => w.catalog.state.writes).toContain("POST /catalog/versions:restore");
+    });
+
+    // Catches a button that is off for an empty list: it must open with a previous version and then say why nothing goes back.
+    test("Status: with nothing to put back, Restore previous still opens, says why and cannot be confirmed", async ({page, context, baseURL}) => {
+      const nothing = world({status: statusFixture(Date.now(), {pair_sources: []})});
+      await openAdmin(context, baseURL, {handlers: nothing.handlers});
+      await goto(page, "/catalog");
+      await page.getByTestId("status-restore").click();
+      await expect(page.getByTestId("restore-nothing")).toBeVisible();
+      await expect(page.getByTestId("restore-effect")).toHaveCount(0);
+      await expect(page.getByTestId("status-confirm")).toBeDisabled();
+      expect(nothing.catalog.state.writes).toEqual([]);
+    });
+
+    test("Status: without a previous version there is nothing to restore", async ({page, context, baseURL}) => {
+      const first = world({status: statusFixture(Date.now(), {previous: null, pair_sources: []})});
+      await openAdmin(context, baseURL, {handlers: first.handlers});
+      await goto(page, "/catalog");
+      await expect(page.getByTestId("status-restore")).toBeDisabled();
+    });
+
     test("Services: a refused domain says why, and nothing is added", async ({page, context, baseURL}) => {
       const w = world();
       await openAdmin(context, baseURL, {handlers: w.handlers});
@@ -245,10 +275,10 @@ for (const {lang, dir} of LANGS) {
     // The states that 16.1 names (A0-r1-8). Each one is a screen that a refactor could hide with every happy-path case still green.
     test("Status: a failed version, an owed restore and a build in progress are each drawn, and a build disables the buttons", async ({page, context, baseURL}) => {
       const now = Date.now();
-      const w = world({status: statusFixture(now, {failed: {version: 1_765_000_100, error: "gate_failed", at: new Date(now - 60_000).toISOString()}, restore_owed: {never_proxied_missing: 7}, building: true})});
+      const w = world({status: statusFixture(now, {failed: {version: 1_765_000_100, error: "gate_refused", at: new Date(now - 60_000).toISOString()}, restore_owed: {never_proxied_missing: 7}, building: true})});
       await openAdmin(context, baseURL, {handlers: w.handlers});
       await goto(page, "/catalog");
-      await expect(page.getByTestId("status-failed")).toBeVisible();
+      await expect(page.getByTestId("status-failed")).toContainText(C("buildErrors.gate_refused"));
       await expect(page.getByTestId("status-owed")).toBeVisible();
       await expect(page.getByTestId("status-building")).toBeVisible();
       await expect(page.getByTestId("status-rebuild")).toBeDisabled();

@@ -149,6 +149,19 @@ export function canRollback(row: BundleRow, all: readonly BundleRow[]): boolean 
   return row.state === "active" && ROLLBACK_KINDS.includes(row.kind) && all.some((r) => r.kind === row.kind && r.state === "previous");
 }
 
+/**
+ * `rollback_error` on the class of the same kind says its newest rollback did not go back (6.2 item 5). The request was answered 202 and the
+ * Bundles page, where it was asked, learns the answer from GET /updates alone.
+ */
+export function rollbackFailed(kind: BundleKind, classes: readonly Pick<UpdateRow, "class" | "rollback_error">[] | undefined): boolean {
+  return ROLLBACK_KINDS.includes(kind) && (classes ?? []).some((c) => classKind(c.class) === kind && c.rollback_error !== undefined);
+}
+
+/** A rollback of the kind waits or runs: the page says so and offers no second one, which the route would refuse (`rollback_open`). */
+export function rollbackRunning(kind: BundleKind, classes: readonly Pick<UpdateRow, "class" | "rollback_running">[] | undefined): boolean {
+  return ROLLBACK_KINDS.includes(kind) && (classes ?? []).some((c) => classKind(c.class) === kind && c.rollback_running === true);
+}
+
 /** The bundle rows by kind, in the order of the kinds, the newest version first inside one. A kind the page does not know is left out. */
 export function groupByKind(rows: readonly BundleRow[]): {kind: BundleKind; rows: BundleRow[]}[] {
   return BUNDLE_KINDS.map((kind) => ({kind, rows: rows.filter((r) => r.kind === kind).sort((a, b) => b.version - a.version)})).filter((g) => g.rows.length > 0);

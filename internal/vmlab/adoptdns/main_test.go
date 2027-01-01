@@ -331,3 +331,50 @@ func TestAdoptDNSAsksTheCatalogueAndTheFreeAddress(t *testing.T) {
 		t.Errorf("%d streams were asked, want 10 with plain cat among them: %v", len(got), got)
 	}
 }
+
+// A plan may name further kinds, which the scenario firstcat does: each is asked of each node over each protocol, under
+// KIND.SUFFIX, beside blk and ok. Catches: the field not read, a kind asked over plain DNS alone, and a name that does not
+// carry its kind, which the judge tells the questions apart by.
+func TestAdoptDNSAsksTheFurtherKindsOfAPlan(t *testing.T) {
+	n := newNode(t)
+	b, err := json.Marshal(plan{CA: n.ca, SNI: testSNI, Path: testPath, Suffix: "vmlab-faults.com", Source: "127.0.0.1",
+		Extra: []string{"svc", "gov", "red"}, Nodes: []planNode{{Name: "node1", Addr: "127.0.0.1"}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rows := askPlan(t, n, b)
+	asked := map[string]bool{}
+	for _, r := range rows {
+		asked[r[2]+" "+r[3]] = true
+		if !strings.HasSuffix(r[4], "-clean."+r[3]+".vmlab-faults.com") {
+			t.Errorf("the name %q does not carry the kind %q", r[4], r[3])
+		}
+	}
+	for _, proto := range []string{"plain", "dot", "doh"} {
+		for _, kind := range []string{"blk", "ok", "svc", "gov", "red"} {
+			if !asked[proto+" "+kind] {
+				t.Errorf("%s %s was not asked", proto, kind)
+			}
+		}
+	}
+	if len(rows) != 15 {
+		t.Errorf("%d rows, want 15: %v", len(rows), rows)
+	}
+}
+
+// A further kind is one label of small letters that no other stream has: two streams of one kind could not be told apart, and a
+// tab or a dot would break the row or move the name. Catches: any of these taken.
+func TestAdoptDNSRefusesABadFurtherKind(t *testing.T) {
+	n := newNode(t)
+	for _, extra := range [][]string{{""}, {"a.b"}, {"a\tb"}, {"SVC"}, {"blk"}, {"ok"}, {"cat"}, {"free"}, {"svc", "svc"}} {
+		b, err := json.Marshal(plan{CA: n.ca, SNI: testSNI, Path: testPath, Suffix: "vmlab-faults.com", Source: "127.0.0.1",
+			Extra: extra, Nodes: []planNode{{Name: "node1", Addr: "127.0.0.1"}}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var out, errs bytes.Buffer
+		if code := run(context.Background(), []string{"--case", "c", "--once"}, bytes.NewReader(b), &out, &errs, n.ports); code != 2 || out.Len() != 0 {
+			t.Errorf("%q: exit %d, %q", extra, code, out.String())
+		}
+	}
+}

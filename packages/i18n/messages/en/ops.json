@@ -96,7 +96,9 @@
       "next": "Next try",
       "nextNone": "Not scheduled",
       "lastError": "Last error: {error}",
-      "failures": "{count, plural, one {# failure in a row} other {# failures in a row}}"
+      "failures": "{count, plural, one {# failure in a row} other {# failures in a row}}",
+      "rollbackFailed": "The last rollback did not happen or did not finish. Check which version is in use.",
+      "rollbackRunning": "A rollback is waiting or running."
     },
     "fetchNow": "Fetch now",
     "fetchAsked": "The panel was asked to fetch {name}",
@@ -296,11 +298,18 @@
       "open": "Roll back",
       "title": "Roll {name} back from version {version}",
       "confirm": "Roll back",
-      "asked": "Rollback of {name} was asked"
+      "asked": "Rollback of {name} was asked. The result shows on this page.",
+      "inCatalog": "Restore in Catalogue",
+      "failedTitle": "The last rollback of {name} did not go through",
+      "failedText": "It did not happen or did not finish. Check which version is in use before you rely on it.",
+      "openUpdates": "Open Updates",
+      "runningTitle": "A rollback of {name} is waiting or running",
+      "runningText": "Roll back is off until it ends. It can take several minutes, and this page shows the result."
     },
     "effect": {
       "names_only": "This only changes the version that the node pages offer first. Nothing is installed anywhere: installing stays a command that you run on each node.",
-      "rollback": "The importer of {name} is asked to bring the previous version back. Nodes then fetch it, and version {version} stays on the panel as a staged one."
+      "rollback_filters": "Every source that changed since the previous catalogue version, service sources too, goes back to what that version used, its newer revision is rejected, and a new catalogue version is built and released. The base and the two import sources are not touched: a person returns those in the Catalogue. The bundle rows on this page do not change. If nothing can go back or the build fails, this page says so.",
+      "rollback_geoip": "The previous month's geography files are put in use again and published as a new version, and the current month is rejected. The nodes then fetch it. If the previous files are gone, nothing changes and this page says so."
     }
   },
   "upload": {
@@ -320,6 +329,8 @@
     "openRow": "An upload of {size} is open on the server, with {chunks} pieces received.",
     "openRowHint": "Choose the same file to continue it, or cancel it.",
     "checking": "Received, being checked. This takes a few seconds.",
+    "looking": "Looking for an earlier upload",
+    "lastFailed": "The last upload, started {when}, was refused: {reason}.",
     "taken": "The bundle was accepted and is now in the list.",
     "toBundles": "Open the bundles",
     "failed": "The bundle was refused: {reason}.",

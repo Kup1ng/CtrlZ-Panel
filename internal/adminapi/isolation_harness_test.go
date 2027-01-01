@@ -156,6 +156,16 @@ func (e *admIso) fixtures() map[string]isolation.Fixture {
 		r.env.Exec(t, `UPDATE ctrlz.catalog_versions SET state = 'retired' WHERE state = 'previous' AND version <> 990001`)
 		r.env.Exec(t, `INSERT INTO ctrlz.catalog_versions (version, key, state) VALUES (990001, decode(repeat('04', 16), 'hex'), 'previous') ON CONFLICT (version) DO UPDATE SET state = 'previous'`)
 	}
+	// A restore is taken only when it can put something back (p6-catalog 6.5): an enabled source that differs between the previous and the current
+	// version, and the revision the previous one used still kept.
+	catRestorable := func() {
+		catVersions()
+		r.env.Exec(t, catSource)
+		r.env.Exec(t, `INSERT INTO ctrlz.catalog_revisions (source_id, sha256, origin, state) VALUES ('hagezi/light', decode(repeat('ab', 32), 'hex'), 'online', 'previous')`)
+		r.env.Exec(t, `INSERT INTO ctrlz.catalog_versions (version, key, state) SELECT 990002, decode(repeat('05', 16), 'hex'), 'current' WHERE NOT EXISTS (SELECT 1 FROM ctrlz.catalog_versions WHERE state = 'current') ON CONFLICT (version) DO UPDATE SET state = 'current'`)
+		r.env.Exec(t, `UPDATE ctrlz.catalog_versions SET inputs = jsonb_build_object('sources', jsonb_build_object('hagezi/light', repeat('ab', 32))) WHERE version = 990001`)
+		r.env.Exec(t, `UPDATE ctrlz.catalog_versions SET inputs = jsonb_build_object('sources', jsonb_build_object('hagezi/light', repeat('cd', 32))) WHERE state = 'current'`)
+	}
 	audited := func(action string) string {
 		return `SELECT count(*) FROM ctrlz.audit_log WHERE action = '` + action + `'`
 	}
@@ -668,7 +678,11 @@ func (e *admIso) fixtures() map[string]isolation.Fixture {
 			}),
 		// The P6 operations routes (p6-ops 10.1). Updates, bundles, uploads, trust, ACME and certificates are the console's: no tenant owns a row
 		// of any of them, so each write case is that it succeeds, moves the row it claims and leaves both tenants' digests as they were.
-		"listUpdates": e.reads(login, "/updates", nil),
+		// With an answered rollback and a current version, so that the route reads every table it says the rows from, as the admin role.
+		"listUpdates": e.reads(func() {
+			catRestorable()
+			r.env.Exec(t, `INSERT INTO ctrlz.bundle_requests (action, kind, version, done_at, result_code) VALUES ('rollback', 'filters', 1, now(), 'held')`)
+		}, "/updates", nil),
 		"setUpdateEnabled": e.elsewhere(200, "switches an update class, which no tenant owns", `SELECT count(*) FROM ctrlz.audit_log WHERE action = 'update.class'`,
 			func() {
 				e.login()
@@ -688,9 +702,11 @@ func (e *admIso) fixtures() map[string]isolation.Fixture {
 		"rollbackBundle": e.elsewhere(202, "asks the worker to roll a catalog kind back", `SELECT count(*) FROM ctrlz.bundle_requests WHERE action = 'rollback'`,
 			func() {
 				e.login()
-				r.env.Exec(t, `DELETE FROM ctrlz.bundles WHERE kind = 'services'`)
-				isoBundle(t, r, "services", 90, "previous")
-				e.id = isoBundle(t, r, "services", 91, "active")
+				r.env.Exec(t, `DELETE FROM ctrlz.bundles WHERE kind = 'geoip'`)
+				// One rollback of a kind waits at a time, so the one an earlier run of this arrange queued goes first.
+				r.env.Exec(t, `DELETE FROM ctrlz.bundle_requests WHERE action = 'rollback' AND kind = 'geoip'`)
+				isoBundle(t, r, "geoip", 90, "previous")
+				e.id = isoBundle(t, r, "geoip", 91, "active")
 			},
 			func() *aresp { return e.b.post("/bundles/"+e.id+":rollback", nil) }),
 		"getBundleUpload": e.reads(func() {
@@ -812,7 +828,7 @@ VALUES ('panel', 'x', decode('00', 'hex'), now() - interval '1 day', now() + int
 		"reopenCatalogRevision": e.elsewhere(202, "asks the worker to offer a rejected revision again", audited("catalog.request"), catRevision("rejected"),
 			func() *aresp { return e.b.post("/catalog/revisions/"+e.id+":reopen", map[string]any{}) }),
 		"rebuildCatalog": e.elsewhere(202, "asks the worker for a build", audited("catalog.request"), catClear, post("/catalog/versions:rebuild", map[string]any{})),
-		"restoreCatalog": e.elsewhere(202, "asks the worker to return to the previous version", audited("catalog.request"), catVersions,
+		"restoreCatalog": e.elsewhere(202, "asks the worker to return to the previous version", audited("catalog.request"), catRestorable,
 			post("/catalog/versions:restore", map[string]any{})),
 		"checkCatalogServices": e.elsewhere(202, "asks the worker to check the domains", audited("catalog.request"), catClear, post("/catalog/services:check", nil)),
 		"createCatalogService": e.elsewhere(201, "writes the overrides of a new service", audited("catalog.override_add"), catClear,

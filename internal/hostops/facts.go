@@ -156,5 +156,11 @@ func ReadInstallFacts(ctx context.Context, run Runner, root string) (hostcheck.I
 		v6, _ = ParseIPRoute(b, true)
 	}
 	f.SubnetsInUse = UsedSubnets(v4, v6)
+	ssh, err := ReadSSHPorts(ctx, run)
+	if err != nil {
+		f.SSHUnread = true // not a refusal: a healthy server is not stopped for a configuration that did not read
+	}
+	f.SSHPorts, f.SSHSource = ssh.Ports, ssh.Source
+	f.SSHConfigPorts, f.SSHConfigUnread = ssh.ConfigPorts, ssh.ConfigUnread
 	return f, nil
 }

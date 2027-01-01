@@ -146,9 +146,12 @@ func (i *classImporter) Rollback(ctx context.Context) (updates.Result, error) {
 	switch res {
 	case builtReleased:
 		return updates.Activated(uint64(version)), nil
-	case builtFailed:
+	case builtFailed, builtBaseMissing:
 		return updates.Failed(updates.CodeImportFailed), nil
+	case builtFilesMissing:
+		return updates.Failed(updates.CodeFilesMissing), nil
 	}
+	// A forced build answers nothing else; an `ok` for a restore that built nothing would tell the engine the old content is back.
 	return updates.Unchanged(), nil
 }
 

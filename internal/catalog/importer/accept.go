@@ -17,6 +17,7 @@ import (
 	"github.com/Kup1ng/CtrlZ-Panel/internal/catalog/check"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/catalog/fetcher"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/catalog/parse"
+	"github.com/Kup1ng/CtrlZ-Panel/internal/catalog/rules"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/catalog/source"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/logattr"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/store"
@@ -48,18 +49,18 @@ const (
 
 // The reasons of 6.3.
 const (
-	reasonSize        = "size"
-	reasonChurn       = "churn"
-	reasonParseRate   = "parse_rate"
-	reasonRange       = "range"
-	reasonLicence     = "licence"
-	reasonUncompared  = "uncompared"
-	reasonBase        = "base"
+	reasonSize        = rules.HoldSize
+	reasonChurn       = rules.HoldChurn
+	reasonParseRate   = rules.HoldParseRate
+	reasonRange       = rules.HoldRange
+	reasonLicence     = rules.HoldLicence
+	reasonUncompared  = rules.HoldUncompared
+	reasonBase        = rules.HoldBase
 	stateOK           = "ok"
 	stateFailing      = "failing"
 	stateHeld         = "held"
 	stateStale        = "stale"
-	lastErrEmpty      = "empty"
+	lastErrEmpty      = rules.SourceEmpty
 	originOnline      = "online"
 	originBundle      = "bundle"
 	sourceBase        = "base"
@@ -688,7 +689,7 @@ func demote(tx Tx, old store.CatalogRevision, leaves *int64) error {
 	if _, err := tx.CatalogRevisionSetState(old.ID, revPrevious, nil, uuid.Nil); err != nil {
 		return err
 	}
-	if leaves == nil || !personOnly(old.SourceID) {
+	if leaves == nil || !rules.PersonOnly(old.SourceID) {
 		return nil
 	}
 	cn := parseCounts(old.Counts)

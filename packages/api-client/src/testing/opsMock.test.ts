@@ -81,10 +81,31 @@ describe("bundles", () => {
     const m = mock();
     const geoip = find(m, "geoip", "active");
     expect((await m.send("POST /bundles/{id}:rollback", call("POST", `/bundles/${geoip.id}:rollback`))).status).toBe(202);
-    expect(geoip.state).toBe("staged");
-    expect(find(m, "geoip", "active").version).toBe(8);
+    expect(geoip.state).toBe("previous");
+    expect(find(m, "geoip", "active").version).toBe(10);
     expect(code((await m.send("POST /bundles/{id}:rollback", call("POST", `/bundles/${find(m, "xray", "active").id}:rollback`))).body)).toBe("kind_refused");
     expect((await m.send("POST /bundles/{id}:rollback", call("POST", `/bundles/${find(m, "xray", "active").id}:rollback`))).status).toBe(422);
+  });
+  // Catches a mock that answers a failed rollback with a refusal the server cannot give, or that moves rows anyway.
+  it("takes a rollback that will fail, moves no row and says so on the class, not as its error", async () => {
+    const m = mock({rollbackFails: true});
+    const geoip = find(m, "geoip", "active");
+    expect((await m.send("POST /bundles/{id}:rollback", call("POST", `/bundles/${geoip.id}:rollback`))).status).toBe(202);
+    expect(geoip.state).toBe("active");
+    const cls = m.state.updates.find((u) => u.class === "geoip");
+    expect(cls?.rollback_error).toBe("files_missing");
+    expect(cls?.last_error).toBeUndefined();
+  });
+  // Catches a mock that shows a running rollback as failed, or takes a second one of the kind, which the route refuses.
+  it("shows a running rollback as running and refuses a second one", async () => {
+    const m = mock({rollbackRuns: true});
+    const geoip = find(m, "geoip", "active");
+    const rollback = () => m.send("POST /bundles/{id}:rollback", call("POST", `/bundles/${geoip.id}:rollback`));
+    expect((await rollback()).status).toBe(202);
+    const cls = m.state.updates.find((u) => u.class === "geoip");
+    expect([cls?.rollback_running, cls?.rollback_error, geoip.state]).toEqual([true, undefined, "active"]);
+    const second = await rollback();
+    expect([second.status, code(second.body)]).toEqual([409, "rollback_open"]);
   });
   it("lists by kind and pages", async () => {
     const m = mock();

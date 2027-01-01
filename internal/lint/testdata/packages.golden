@@ -55,6 +55,7 @@ internal/bundleroot
 internal/cachex
 internal/caps
 internal/catalog/base
+internal/catalog/basegen
 internal/catalog/build
 internal/catalog/check
 internal/catalog/fetcher
@@ -65,6 +66,7 @@ internal/catalog/logos
 internal/catalog/offline
 internal/catalog/parse
 internal/catalog/realrun
+internal/catalog/rules
 internal/catalog/source
 internal/catalogfx
 internal/certcheck
@@ -185,3 +187,4 @@ tools/genpublicapi
 tools/genseccomp
 tools/mutants
 tools/ostrust
+tools/ostrust/nodeleaf

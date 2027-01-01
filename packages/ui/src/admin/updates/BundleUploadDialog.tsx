@@ -17,16 +17,19 @@ import {useErrorText} from "../../feedback/errorText.ts";
 import {isHandledError} from "../../feedback/handleApiError.ts";
 import {PrimaryButton} from "../../forms/PrimaryButton.tsx";
 import {CopyButton} from "../shared/CopyButton.tsx";
+import {RefreshFailed} from "../shared/RefreshFailed.tsx";
 import {useCheckedWrite} from "../shared/useCheckedWrite.ts";
 import {errorKey, IMPORT_COMMAND, sizeParts, uploadFit} from "./opsParts.ts";
 import {hashBlob} from "./sha256.ts";
-import {matchesUpload, sendFile, type SendProgress} from "./uploadMachine.ts";
+import {matchesUpload, sendFile, uploadOutcome, type SendProgress} from "./uploadMachine.ts";
 
 // p6-ops 10.2, "Upload" (`?dialog=bundleUpload`). Choose a file; the browser hashes it (SHA-256, in slices); it goes up in 1 MiB chunks with
 // the progress by chunk; a lost connection or a lapsed fresh code ends the run and "Continue" goes on from the chunk the server holds; then
 // "received, being checked" until the worker has taken the file, and the result in words. A file above 256 MiB is not sent: the page gives the
 // copy and the host command instead (6.2 item 1). Closing the dialog aborts what is in flight and keeps the open upload on the server, which a
-// later opening finds and continues when the same file is chosen. The URL holds the dialog and nothing else: no name, no hash.
+// later opening finds and continues when the same file is chosen. An opening that finds a file still being checked follows that row to its
+// result, and one that finds the last upload refused says so: a refusal is written nowhere else the console reads. The URL holds the dialog and
+// nothing else: no name, no hash.
 
 export const BUNDLE_UPLOAD_DIALOG = "bundleUpload";
 
@@ -59,11 +62,25 @@ function UploadBody() {
   const [sha, setSha] = useState<string | null>(null);
   const [error, setError] = useState<unknown>(null);
   const [mismatch, setMismatch] = useState(false);
+  /** The id of the upload whose result this dialog waits for. */
+  const [followed, setFollowed] = useState<string | null>(null);
 
   // Whatever is in flight stops when the dialog goes away; the open upload stays on the server for the next opening to continue.
   useEffect(() => () => controller.current?.abort(), []);
 
   const server = current.data ?? null;
+  // A file that was still being checked when the dialog was last closed: go on waiting for it, or its result is lost with the row's state.
+  if (step === "choose" && server?.state === "received") {
+    setFollowed(server.id);
+    setStep("checking");
+  }
+  const outcome = step === "checking" ? uploadOutcome(server, followed) : null;
+  // The import moves the bundle rows and a class row: ask them again instead of leaving what the page behind the dialog held before it.
+  useEffect(() => {
+    if (outcome !== "taken" && outcome !== "failed") return;
+    void queryClient.invalidateQueries({queryKey: opsKeys.bundlesAll});
+    void queryClient.invalidateQueries({queryKey: opsKeys.updates});
+  }, [outcome, queryClient]);
   const fit = file ? uploadFit(file.size) : null;
   const sizeLabel = (bytes: number): string => {
     const s = sizeParts(bytes);
@@ -80,6 +97,7 @@ function UploadBody() {
     setSha(null);
     setError(null);
     setMismatch(false);
+    setFollowed(null);
     if (input.current) input.current.value = "";
   }
 
@@ -118,7 +136,8 @@ function UploadBody() {
       resume = row;
     }
     try {
-      await sendFile({api: uploadCalls, file: chosen, sha256: digest, resume, call: send, signal: abort.signal, onProgress: setSent});
+      const id = await sendFile({api: uploadCalls, file: chosen, sha256: digest, resume, call: send, signal: abort.signal, onProgress: setSent});
+      setFollowed(id);
       await queryClient.invalidateQueries({queryKey: opsKeys.upload});
       setStep("checking");
     } catch (failure) {
@@ -158,14 +177,25 @@ function UploadBody() {
   }
 
   const pct = step === "hashing" && file ? hashed / file.size : sent ? sent.sentBytes / Math.max(1, sent.totalBytes) : 0;
-  const checking = step === "checking" || (step === "choose" && server?.state === "received");
-  const taken = checking && server?.state === "taken";
-  const failed = step === "checking" && server?.state === "failed";
-  const failKey = failed ? errorKey(server?.error_code) : null;
+  const failReason = t((errorKey(server?.error_code) ?? "lastError.unknown") as never);
 
   return (
     <div className="flex flex-col gap-4" data-testid="bundle-upload" data-step={step}>
       <p className="text-muted text-sm">{t("upload.help")}</p>
+
+      {/* Asked at every opening: until it answers, or when it fails, the dialog cannot know of an earlier upload, and says so. */}
+      {step === "choose" && current.isPending ? (
+        <p role="status" className="text-muted text-sm" data-testid="upload-looking">
+          {t("upload.looking")}
+        </p>
+      ) : null}
+      {step === "choose" || step === "checking" ? <RefreshFailed error={current.error} onRetry={() => current.refetch()} /> : null}
+
+      {step === "choose" && server?.state === "failed" ? (
+        <p className="bg-default rounded-(--radius-box) p-3 text-sm" data-testid="upload-last-failed">
+          {t("upload.lastFailed", {when: format.relative(server.created_at), reason: failReason})}
+        </p>
+      ) : null}
 
       {step === "choose" && server?.state === "open" ? (
         <div className="bg-default flex flex-col gap-2 rounded-(--radius-box) p-3 text-sm" data-testid="upload-open-row">
@@ -261,23 +291,27 @@ function UploadBody() {
         </div>
       ) : null}
 
-      {checking && !taken && !failed ? (
+      {outcome === "checking" ? (
         <p role="status" className="text-sm" data-testid="upload-checking">
           {t("upload.checking")}
         </p>
       ) : null}
-      {taken ? (
+      {outcome === "taken" ? (
         <div className="flex flex-col gap-3" data-testid="upload-taken" role="status">
           <p className="text-sm">{t("upload.taken")}</p>
           <Link href="/updates/bundles" className={buttonVariants({variant: "secondary", size: "sm"})}>
             {t("upload.toBundles")}
           </Link>
+          {/* A dialog opened while a file was being checked shows no picker, and an offline release is several files. */}
+          <Button variant="tertiary" size="sm" className="self-start" onPress={reset}>
+            {t("upload.another")}
+          </Button>
         </div>
       ) : null}
-      {failed ? (
+      {outcome === "failed" ? (
         <div className="flex flex-col gap-3" data-testid="upload-failed">
           <p role="alert" className="text-sm text-(--danger-text)">
-            {t("upload.failed", {reason: t((failKey ?? "lastError.unknown") as never)})}
+            {t("upload.failed", {reason: failReason})}
           </p>
           <Button variant="secondary" size="sm" className="self-start" onPress={reset}>
             {t("upload.another")}

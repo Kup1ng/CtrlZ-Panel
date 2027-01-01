@@ -18,7 +18,8 @@
 #
 # Order of `build`: gate; the lab tools; the Node tools (ctrlz-node with -tags ctrlz_lab, because shared/netclass refuses the lab's private
 # pair addresses otherwise; ctrlz-verify; ctrlz-bundle; ctrlz-probe); the Ubuntu packages (release-debs.sh); the Docker packages and Xray
-# that sources.yaml pins; the root zone; the fixture catalogue; the images; the two prebuilt bundles; release-info.json.
+# that sources.yaml pins; the root zone; the fixture catalogue; the bases of real size; the images; the two prebuilt bundles;
+# release-info.json.
 set -Eeuo pipefail
 
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
@@ -133,6 +134,23 @@ os_sets() {
   kind_dir os-cut "$IN/gather/os-lab/cut" "$1"
 }
 
+# firstcat_bases: the four bases of real size of the scenario firstcat (p6-catalog 13.2 item 7), made-up names only, each made a
+# data bundle's directory by the two steps of the night: `catalog fetch --base-only` and `catalog check --base-only`. The slug of
+# the probe service is a seeded one and is read from the base into a file for the scenario; no line of this script prints it.
+firstcat_bases() {
+  local suffix v d=$IN/firstcat
+  # The zone the lab's authority serves (faultlib.sh); the base names hosts under it.
+  suffix=$(. "$HERE/faultlib.sh" && printf '%s' "$FAULT_SUFFIX")
+  rm -rf "$d"; mkdir -p "$d"
+  for v in held first second buildfail; do
+    "$BIN" catalog fixture --real-size "$v" --seed "$REPO/migrations/seed" --suffix "$suffix" --out "$d/base-$v" >/dev/null
+    "$BIN" catalog fetch --class services --base "$d/base-$v" --base-only --out "$d/$v" >/dev/null
+    "$BIN" catalog check --class services --base-only --dir "$d/$v" >/dev/null
+  done
+  jq -er --arg n "svc.$suffix" '[.[] | select(any(.domains[]; .pattern == $n)) | .slug] | if length == 1 then .[0] else error("no one probe service") end' \
+    "$d/base-first/services.json" >"$d/probe-service"
+}
+
 # node_prebuilts: the three node bundles of a lab build, from do_build's numbers and directories.
 node_prebuilts() {
   local name n floor
@@ -211,6 +229,8 @@ do_build() {
     seed=(); [ "$c" != services ] || seed=(--seed "$REPO/migrations/seed")
     "$BIN" catalog fixture --class "$c" --out "$IN/kinds/$c" "${seed[@]}" >/dev/null
   done
+  say "the bases of real size"
+  firstcat_bases
 
   say "Xray"
   local zip tag

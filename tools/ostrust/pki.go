@@ -3,10 +3,10 @@ package main
 // The certificates of one run. The root and the intermediate are the product's own (internal/hub/hubblock), with the
 // exclusions the hub gives an account's intermediate, and the files of the root are the panel's (internal/blockroot).
 //
-// The leaf alone is not: a node mints it, in the Node repository (internal/blockpage/leaf.go, leafMaker.certificate, with
-// LeafLife and LeafBackdate of limits.go), which this module cannot import. leaf() below is the same shape, field for field;
-// a change there has to be made here by hand, and no test sees both. The forged leaves are the shapes a stolen node may
-// choose instead: it holds an intermediate's key, so the subject and the names are whatever it likes.
+// The leaf alone is not: a node mints it, in the Node repository (internal/blockpage/leaf.go), which this module cannot
+// import. nodeleaf.Mint is its likeness, held to one description of the form that the lab also holds a real node's leaf to.
+// The forged leaves are the shapes a stolen node may choose instead: it holds an intermediate's key, so the subject and the
+// names are whatever it likes.
 
 import (
 	"crypto/ecdsa"
@@ -14,9 +14,7 @@ import (
 	"crypto/rand"
 	"crypto/tls"
 	"crypto/x509"
-	"crypto/x509/pkix"
 	"fmt"
-	"math/big"
 	"net"
 	"slices"
 	"time"
@@ -26,6 +24,7 @@ import (
 	"github.com/Kup1ng/CtrlZ-Panel/internal/blockroot"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/certcheck"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/hub/hubblock"
+	"github.com/Kup1ng/CtrlZ-Panel/tools/ostrust/nodeleaf"
 )
 
 // The names of the run, all under .test, which no registry hands out. The blocked names are outside everything the
@@ -41,12 +40,6 @@ const (
 	wildcardName = "*.ostrust.test"
 	// ipHost is where the run's server listens, so a leaf for it stands for a leaf for any address of ours.
 	ipHost = "127.0.0.1"
-)
-
-// The life of a leaf on a node (Node internal/blockpage/limits.go).
-const (
-	leafLife     = 24 * time.Hour
-	leafBackdate = time.Hour
 )
 
 // age is how long ago the root and the intermediate were made. An expired leaf has to lie wholly inside the life of its
@@ -129,26 +122,28 @@ func issue(now time.Time) (material, error) {
 	if err != nil {
 		return material{}, fmt.Errorf("leaf key: %w", err)
 	}
-	mint := func(l leafShape, at time.Time) (*tls.Certificate, error) { return leaf(l, at, inter, im.Key, key) }
+	mint := func(l nodeleaf.Shape, at time.Time) (*tls.Certificate, error) {
+		return nodeleaf.Mint(l, at, inter, im.Key, key)
+	}
 	for _, name := range []string{blockedHost, expiredHost, panelHost, adminHost, verifyHost(), zoneHost, underZone} {
 		at := now
 		if name == expiredHost {
 			// Its whole life is over: it ended one backdate ago.
-			at = now.Add(-leafLife - leafBackdate)
+			at = now.Add(-nodeleaf.Life - nodeleaf.Backdate)
 		}
-		if m.leaves[name], err = mint(named(name), at); err != nil {
+		if m.leaves[name], err = mint(nodeleaf.Named(name), at); err != nil {
 			return material{}, err
 		}
 	}
-	for via, shape := range map[string]leafShape{
-		viaWildcard: named(wildcardName),
-		viaIP:       {cn: ipHost, ips: []net.IP{net.IPv4(127, 0, 0, 1)}},
+	for via, shape := range map[string]nodeleaf.Shape{
+		viaWildcard: nodeleaf.Named(wildcardName),
+		viaIP:       {CN: ipHost, IPs: []net.IP{net.IPv4(127, 0, 0, 1)}},
 		// No SAN at all in the common-name forms, so that a client that falls back to the common name reads it there.
-		viaCNExact:       {cn: panelHost},
-		viaCNWildcard:    {cn: wildcardName},
-		viaCNTrailingDot: {cn: panelHost + "."},
-		viaCNIP:          {cn: ipHost},
-		viaTrailingDot:   named(panelHost + "."),
+		viaCNExact:       {CN: panelHost},
+		viaCNWildcard:    {CN: wildcardName},
+		viaCNTrailingDot: {CN: panelHost + "."},
+		viaCNIP:          {CN: ipHost},
+		viaTrailingDot:   nodeleaf.Named(panelHost + "."),
 	} {
 		if m.other[via], err = mint(shape, now); err != nil {
 			return material{}, err
@@ -158,49 +153,4 @@ func issue(now time.Time) (material, error) {
 	sent.Certificate = append(slices.Clone(sent.Certificate), root.DER)
 	m.other[viaRootSent] = &sent
 	return m, nil
-}
-
-// leafShape is what differs between one leaf and another.
-type leafShape struct {
-	cn  string
-	dns []string
-	ips []net.IP
-}
-
-// named is the shape of a node's leaf: the one name, in the SAN and, when it fits, as the common name.
-func named(name string) leafShape {
-	s := leafShape{dns: []string{name}}
-	if len(name) <= 64 {
-		s.cn = name
-	}
-	return s
-}
-
-// leaf mints a certificate as a node does at the time at.
-func leaf(shape leafShape, at time.Time, inter *x509.Certificate, issuerKey, key *ecdsa.PrivateKey) (*tls.Certificate, error) {
-	serial := make([]byte, 16)
-	if _, err := rand.Read(serial); err != nil {
-		return nil, fmt.Errorf("random: %w", err)
-	}
-	serial[0] &= 0x7f
-	notAfter := at.Add(leafLife)
-	if notAfter.After(inter.NotAfter) {
-		notAfter = inter.NotAfter
-	}
-	tmpl := &x509.Certificate{
-		SerialNumber:          new(big.Int).SetBytes(serial),
-		Subject:               pkix.Name{CommonName: shape.cn},
-		DNSNames:              shape.dns,
-		IPAddresses:           shape.ips,
-		NotBefore:             at.Add(-leafBackdate),
-		NotAfter:              notAfter,
-		KeyUsage:              x509.KeyUsageDigitalSignature,
-		ExtKeyUsage:           []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
-		BasicConstraintsValid: true,
-	}
-	der, err := x509.CreateCertificate(rand.Reader, tmpl, inter, &key.PublicKey, issuerKey)
-	if err != nil {
-		return nil, fmt.Errorf("leaf: %w", err)
-	}
-	return &tls.Certificate{Certificate: [][]byte{der, inter.Raw}, PrivateKey: key}, nil
 }

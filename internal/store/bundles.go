@@ -217,6 +217,11 @@ type BundleRequest struct {
 	ResultCode string
 }
 
+// RollbackRunning is the result_code of a `rollback` request from the moment the worker takes it until the importer's answer replaces it. A
+// rollback is answered when it is taken so that it never runs twice; the word of its own is what tells one that is still running from one that
+// did not go back.
+const RollbackRunning = "running"
+
 const bundleRequestColumns = `id, action, COALESCE(class, ''), COALESCE(kind, ''), COALESCE(version, 0), created_by, created_at, done_at, COALESCE(result_code, '')`
 
 func scanBundleRequest(row pgx.Row) (BundleRequest, error) {
@@ -283,6 +288,37 @@ func (g GlobalTx) BundleRequestsPage(before uuid.UUID, limit int) ([]BundleReque
 		out = append(out, r)
 	}
 	return out, sanitize(rows.Err())
+}
+
+const qBundleRollbacksNewest = `SELECT DISTINCT ON (kind) ` + bundleRequestColumns + ` FROM ctrlz.bundle_requests WHERE action = 'rollback' ORDER BY kind, id DESC`
+
+// BundleRollbacksNewest is the newest rollback request of each kind that was ever asked to go back (admin): at most one a kind. Its result is how
+// the Updates and Bundles pages learn that a rollback they were answered 202 for did not go back (6.2 item 5). The table keeps 30 days.
+func (g GlobalTx) BundleRollbacksNewest() ([]BundleRequest, error) {
+	rows, err := g.tx.Query(g.ctx, qBundleRollbacksNewest)
+	if err != nil {
+		return nil, sanitize(err)
+	}
+	defer rows.Close()
+	var out []BundleRequest
+	for rows.Next() {
+		r, err := scanBundleRequest(rows)
+		if err != nil {
+			return nil, sanitize(err)
+		}
+		out = append(out, r)
+	}
+	return out, sanitize(rows.Err())
+}
+
+const qBundleRollbacksPending = `SELECT count(*) FROM ctrlz.bundle_requests WHERE action = 'rollback' AND kind = $1 AND (done_at IS NULL OR result_code = $2)`
+
+// BundleRollbacksPending counts the rollback requests of a kind that wait or run (admin). The route refuses a second one: run after the first
+// it would find nothing to go back to, and its answer would be the newest, read as a rollback that did not go through.
+func (g GlobalTx) BundleRollbacksPending(kind string) (int, error) {
+	var n int64
+	err := g.tx.QueryRow(g.ctx, qBundleRollbacksPending, kind, RollbackRunning).Scan(&n)
+	return int(n), sanitize(err)
 }
 
 // BundleUpload is a file on its way in by the page (10.2).

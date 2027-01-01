@@ -230,8 +230,8 @@ var factCases = map[string]factCase{
 		got:   perTenant(`SELECT string_agg(kind, ',' ORDER BY kind) FROM ctrlz.user_resets WHERE tenant_id = '{T}'`),
 	}),
 	"analytics_read_floors": same("true/false", factCase{
-		after: []string{`UPDATE ctrlz.analytics_read_floors SET cleared_at = '2027-01-01T00:00:00Z' WHERE tenant_id = '{A}'`},
-		got:   perTenant(`SELECT bool_or(cleared_at = '2027-01-01T00:00:00Z')::text FROM ctrlz.analytics_read_floors WHERE tenant_id = '{T}'`),
+		after: []string{`UPDATE ctrlz.analytics_read_floors SET cleared_at = '2126-01-01T00:00:00Z' WHERE tenant_id = '{A}'`},
+		got:   perTenant(`SELECT bool_or(cleared_at = '2126-01-01T00:00:00Z')::text FROM ctrlz.analytics_read_floors WHERE tenant_id = '{T}'`),
 	}),
 	"analytics_purges": same("1/0", factCase{
 		after: []string{`INSERT INTO ctrlz.analytics_purges (tenant_id, scope, before_ts, reason) VALUES ('{A}', 'raw', now(), 'retention')`},

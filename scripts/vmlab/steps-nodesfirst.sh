@@ -17,18 +17,14 @@ DISK[panel]=50G
 . "$(dirname "${BASH_SOURCE[0]}")/faultlib.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/adoptnodes.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/adoptlib.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/nodeslib.sh"
 
-# The units the night's kit calls a healthy node (B6_HEALTH_UNITS of the bundle 6 kit).
-NF_UNITS="ctrlz-agent ctrlz-dns ctrlz-proxy ctrlz-block ctrlz-xrayctl ctrlz-unbound ctrlz-unbound-free chrony"
 # The units the kit's way back starts again (B6_RESTART_UNITS).
 NF_RESTART="ctrlz-agent ctrlz-dns ctrlz-proxy ctrlz-block ctrlz-xrayctl chrony"
 # The units whose memory and OOM kills are written down around a change.
 NF_MEM_UNITS="ctrlz-dns ctrlz-unbound ctrlz-unbound-free"
 # The Xray slots: the kit holds a node to the same two states after a change as before it.
 NF_SLOTS="ctrlz-xray@a ctrlz-xray@b"
-# The lab's Xray exit, on the client machine, as `secrecy` places it.
-NF_EXIT=11.77.0.41
-NF_EXIT_PORT=1080
 # The sources of the DoH questions a node learns an address from: a new one for each question, or nothing would be new.
 NF_LEARN_NET=11.77.0
 # How long after an answer the block page may take to show at the proxy it names, in ms. The grant goes with the answer:
@@ -47,32 +43,7 @@ NF_CATALOG_DOMAINS=800000
 NF_JOURNAL_P='did not validate|NodeConfig (below|with other)|could not be stored|push_refused|cert_bundle_refused|chain_mismatch|state_damaged|dns_restart_failed|quarantine|nft_failed|endpoint_cut|cert_bundle_unreadable|unbound_refused|state_disk_short|run_short|spool_overrun'
 NF_JOURNAL_A='image_publish_failed|spool_bad_file|spool_off|catalog_refused|catalog_dns_refused|cert_bundle_unstored|spool_stuck|host_filter_unread'
 
-# ---- small recorders --------------------------------------------------------------------------------------------------------
-nf_seq() {
-  local n
-  n=$(state_get nf_seq)
-  n=$((${n:-0} + 1))
-  state_set nf_seq "$n"
-  printf '%s' "$n"
-}
-nf_client_time() { vm client date +%s; }
-nf_row() { # FILE FIELDS...: one tab-separated row of the case
-  local f=$1
-  shift
-  { printf '%s' "$1"; shift; printf '\t%s' "$@"; printf '\n'; } >>"$OUT/adopt/$ADOPT_CASE/$f"
-}
-# nf_prefixed FILE FIELDS...: the rows of standard input, each behind the fields.
-nf_prefixed() {
-  local f=$1
-  shift
-  awk -v p="$(printf '%s\t' "$@")" 'NF { sub(/\r$/, ""); print p $0 }' >>"$OUT/adopt/$ADOPT_CASE/$f"
-}
-# nf_case CASE: the directory and the facts of a case, with no prober.
-nf_case() {
-  ADOPT_CASE=$1
-  mkdir -p "$OUT/adopt/$ADOPT_CASE"
-  : >"$OUT/adopt/$ADOPT_CASE/facts.txt"
-}
+# ---- small recorders (and nf_row and nf_prefixed of nodeslib.sh) ------------------------------------------------------------
 # nf_begin CASE: the case with the client asking both nodes every second, as `adopt` asks them.
 nf_begin() {
   nf_case "$1"
@@ -281,21 +252,6 @@ exit 0
 SH
 }
 
-# nf_serving ROLE SECONDS: the node answers the customer's block again.
-nf_serving() {
-  local end got
-  end=$(($(now) + $2))
-  while :; do
-    got=$(adopt_ask "$1" "srv$(nf_seq)-$1.blk.$FAULT_SUFFIX")
-    [ "$got" != $'NOERROR\t0.0.0.0' ] || return 0
-    if [ "$(now)" -ge "$end" ]; then
-      log "$1 did not answer by the customer's rule again in $2 s; it last answered: ${got//$'\t'/ }, and its units are:"
-      vm "$1" "for u in $NF_UNITS; do echo \"\$u \$(systemctl is-active \$u)\"; done" >&2 || true
-      return 1
-    fi
-    sleep 2
-  done
-}
 # nf_free ROLE: the free path of the node's own free address, asked until it answers or 60 s have passed.
 nf_free() {
   local got end
@@ -435,11 +391,6 @@ nf_counters() {
   done
 }
 
-# nf_customer METHOD PATH [JSON]: the customer's own call, in the session from before.
-nf_customer() {
-  local API_HOST=$PANEL_HOST API_JAR=$WORK/before.jar
-  api_ok "$@"
-}
 # nf_learn ROLE LAST: a DoH question of the Endpoint from a new address, and whether the panel then lists that address among
 # the Endpoint's authorized ones, which is what the node's LearnedIP does.
 nf_learn() {
@@ -488,9 +439,7 @@ SH
 
 # ---- setup ------------------------------------------------------------------------------------------------------------------
 # step_nf_features: what the live panel has on and the lab's setup of `adopt` leaves off: free DNS, and learning the addresses
-# of encrypted DNS. The prober then asks the free address too. And the directory of the agent's node bundles, which a live node
-# has from a bundle it once fetched, as that fetch leaves it: 0700 with no set-group-ID bit (bundledl). Left to the ship it
-# would be 2700 under its setgid parent, and every directory below it with it.
+# of encrypted DNS. The prober then asks the free address too. And the directory of the agent's node bundles (nf_bundle_dir).
 step_nf_features() {
   local r a id
   nf_case features
@@ -498,13 +447,7 @@ step_nf_features() {
 set -e
 for a in "$@"; do ip addr replace "$a/32" dev eth0; done
 SH
-  for r in $SC_NODES; do
-    vms "$r" <<'SH'
-# The ssh user's home, where this starts, is closed to the agent's user.
-cd /
-runuser -u ctrlz-agent -g ctrlz -- sh -ec 'd=/var/lib/ctrlz/bundles/node; mkdir -p "$d"; chmod 0700 "$d"; chmod g-s "$d"'
-SH
-  done
+  for r in $SC_NODES; do nf_bundle_dir "$r"; done
   admin_relogin
   # Free DNS is on since install-nodes (adopt_free_live); the plan below asks both free addresses.
   adopt_fact free on
@@ -515,45 +458,6 @@ SH
   nf_customer PATCH "/endpoints/$id" '{"authorize_secure_dns":true}' >/dev/null
   adopt_fact learning on
   nf_dns_plan false
-}
-
-# nf_exit_state: what a run that never saw the exit at work needs: what the old panel shows of each node's config, the
-# nodes' Xray units, what ctrlz-xrayctl said of the configs it was given and the connections the exit counted, by port.
-nf_exit_state() {
-  local r API_HOST='' API_JAR='' # the admin's session, not the customer's
-  admin_relogin || true
-  for r in $SC_NODES; do
-    log "the Xray configs of $r as the panel shows them:"
-    api GET "/nodes/$(state_get "node_id_$r")/xray-configs" | jq -r '.items[]? |
-      "\(.tag) enabled=\(.enabled) priority=\(.priority) state=\(.state.state) healthy=\(.state.healthy) error=\(.state.error // "-")"' >&2 || true
-    log "the Xray units of $r, and what ctrlz-xrayctl said:"
-    fault_xray_units "$r"
-    vm "$r" 'sudo -n journalctl -u ctrlz-xrayctl -n 15 --no-pager -o cat | cut -c1-200' | out_redact >&2 || true
-  done
-  log "the connections the exit counted, by port, and its own messages:"
-  vm client "sort $RD/exit.count | uniq -c; tail -n 20 $RD/exit.log" >&2 || true
-}
-
-# step_nf_xray: Xray installed on both nodes with no config for it, which is what the live nodes are (D141, D209). A node with
-# a release installed keeps one slot running with an empty set, so every change below, the first ones too, meets that slot.
-step_nf_xray() {
-  local f v r
-  nf_case xray
-  # The old panel holds no Xray bundle: the lab's, signed under its root, is taken as the node bundle of `adopt` is.
-  f=$(ls "$REL"/bundles/xray-[0-9]*.ctrlz | sort -V | tail -n 1)
-  admin_relogin
-  ag panel inbox open
-  v=$(import_file "$f" xray)
-  ag panel inbox close
-  adopt_fact xray_import "$(cut -f2 <<<"$v")"
-  [[ $(cut -f2 <<<"$v") =~ ^(staged|active)$ ]] || { log "the old panel did not take the xray bundle: $v"; return 1; }
-  fault_xray node1 node2
-  # Bundle 5's ctrlz-xrayctl sees the list of allowed Xray builds as it was when the unit started, and this fetch wrote it
-  # later: it would refuse every config as "release is not allowed" (Plan.md D197). The unit was restarted by hand on
-  # both live nodes. The new build sees the list change and needs none.
-  for r in $SC_NODES; do
-    vm "$r" 'sudo -n systemctl restart ctrlz-xrayctl' || { log "ctrlz-xrayctl of $r did not restart"; return 1; }
-  done
 }
 
 # step_nf_location: one location whose exit is the lab's SOCKS server, on both nodes, and a redirect to it, stored in the old
@@ -672,76 +576,8 @@ step_nf_blockpage() {
 }
 
 # ---- the upgrade, as the night does it -------------------------------------------------------------------------------------
-# Three numbers of the new build, the same binaries in each. After a way back the floor refuses the number that was left (the
-# kit: a retry needs the next one), so node2, which goes there and back twice and up once more, needs all three.
-# nf_packed_bundle PACK: the node bundle a panel pack of the lab's release carries, unpacked.
-nf_packed_bundle() {
-  local p d=$WORK/nf-bundles
-  mkdir -p "$d"
-  p=$(tar -tf "$REL/$1" | grep -E '(^|/)node-[0-9]+\.ctrlz$') || { log "$1 holds no node bundle"; return 1; }
-  [ "$(wc -l <<<"$p")" = 1 ] || { log "$1 holds more than one node bundle"; return 1; }
-  [ -f "$d/$p" ] || tar -C "$d" -xf "$REL/$1" "$p"
-  printf '%s' "$d/$p"
-}
-nf_first_bundle() { nf_packed_bundle panel.ctrlz; }
-# The one the lab's second release carries for the upgrade step of the other scenarios, two numbers above the first.
-nf_third_bundle() { nf_packed_bundle panel-next.ctrlz; }
-nf_second_bundle() {
-  local f
-  f=$(ls "$REL"/bundles/node-[0-9]*.ctrlz | sort -V | tail -n 1) && [ -n "$f" ] || { log "the release holds no second node bundle"; return 1; }
-  printf '%s' "$f"
-}
-nf_version_of() { sed -n 's/.*node-\([0-9][0-9]*\)\.ctrlz$/\1/p' <<<"$1"; }
-
-# nf_ship ROLE VERSION FILE: the signed bundle put into the agent's store, with the owner and the modes the night's ship
-# gives it. Prints the SHA-256 of its ctrlz-node and of its ctrlz-verify.
-nf_ship() {
-  vm "$1" "mkdir -p $RD"
-  vm_put "$1" "$3" "$RD/node.ctrlz"
-  vms "$1" "$RD/node.ctrlz" "$2" <<'SH'
-set -e
-# The ssh user's home, where this starts, is closed to the agent's user: GNU find fails when it cannot return there.
-cd /
-st=/var/lib/ctrlz-stage
-rm -rf "$st"
-install -d -m 0755 "$st"
-install -m 0644 "$1" "$st/bundle.tar"
-rm -f "$1"
-runuser -u ctrlz-agent -g ctrlz -- sh -ec '
-  umask 077
-  mkdir -p "$(dirname "$1")"
-  mkdir "$1"
-  tar -C "$1" -xf "$2" --no-same-owner --no-same-permissions
-  find "$1" -type d -exec chmod 0700 {} +
-  find "$1" -type f -exec chmod 0644 {} +
-  chmod 0755 "$1/bin/ctrlz-node" "$1/bin/ctrlz-verify" "$1/packaging/install/apply.sh" "$1/packaging/install/node.sh"
-' sh "/var/lib/ctrlz/bundles/node/$2" "$st/bundle.tar"
-rm -rf "$st"
-printf '%s %s\n' "$(sha256sum "/var/lib/ctrlz/bundles/node/$2/bin/ctrlz-node" | cut -c1-64)" \
-  "$(sha256sum "/var/lib/ctrlz/bundles/node/$2/bin/ctrlz-verify" | cut -c1-64)"
-SH
-}
-# nf_put ROLE VERSION FILE: nf_ship, with what it printed as the facts of the case.
-nf_put() {
-  local line sha verify
-  line=$(nf_ship "$1" "$2" "$3")
-  read -r sha verify <<<"$line"
-  adopt_fact bundle_sha "$sha"
-  adopt_fact bundle_verify "$verify"
-}
-# nf_run_upgrade ROLE VERSION: `ctrlz-node upgrade` of the running build in its own bounded unit, as the night runs it. Prints
-# the unit's exit status.
-nf_run_upgrade() {
-  local rc=0
-  vms "$1" "$2" <<'SH' 2>&1 | out_redact >"$OUT/adopt/$ADOPT_CASE/upgrade.out" || rc=$?
-r=0
-systemd-run --unit="ctrlz-upgrade-$1" --wait --collect --property=Type=oneshot --property=TimeoutStartSec=600 \
-  --property=TimeoutStopSec=180 /usr/local/bin/ctrlz-node upgrade "$1" || r=$?
-journalctl -u "ctrlz-upgrade-$1" --no-pager -o cat | tail -n 25 | cut -c1-200
-exit "$r"
-SH
-  printf '%s' "$rc"
-}
+# Three numbers of the new build (nodeslib.sh): the floor refuses the number that was left, so node2, which goes there and back
+# twice and up once more, needs all three.
 # nf_run_cut ROLE VERSION: `ctrlz-node upgrade` killed in the middle, as a power cut or the kernel's OOM killer would end it: no
 # trap runs. The place is held by a stand-in, a drop-in that makes the start of ctrlz-block wait: the new apply.sh starts the
 # units after it has put every file and before it writes the versions. Then the drop-in and what it held go. Prints the unit's
@@ -867,14 +703,6 @@ step_nf_before() { # both nodes old: they answer right, and the redirect to the 
   nf_loc node2
   nf_hold 60
   nf_end
-}
-# nf_running ROLE: the release the node runs, as nf_state reads it.
-nf_running() {
-  vms "$1" <<'SH'
-r=$(sed -n 1p /etc/ctrlz/versions/node.running 2>/dev/null)
-[ -n "$r" ] || r=$(sed -n 1p /etc/ctrlz/versions/node)
-printf '%s' "$r"
-SH
 }
 # nf_gate ROLE KEY: the run goes on when ROLE runs the release under the state KEY, whatever else the step before saw fail,
 # and ends when it does not. A later change that fails ends nothing: the cases after it are judged as they come, and the run
@@ -1015,18 +843,6 @@ step_nf_both_new() { # both nodes new, the panel old
   nf_counters
 }
 
-nf_boot_id() { vm "$1" cat /proc/sys/kernel/random/boot_id 2>/dev/null; }
-nf_reboot() { # ROLE
-  local was got end
-  end=$(($(now) + 600))
-  was=$(nf_boot_id "$1") || was=
-  [ -n "$was" ] || { log "no boot id of $1 was read before the reboot"; return 1; }
-  vm "$1" 'sudo -n systemctl reboot' >/dev/null 2>&1 || true
-  until got=$(nf_boot_id "$1") && [ -n "$got" ] && [ "$got" != "$was" ]; do
-    [ "$(now)" -lt "$end" ] || { log "$1 did not come back from the reboot"; return 1; }
-    sleep 5
-  done
-}
 # node2 reboots after the way back, with the panel up: what an upgrade and its way back left behind shows after a boot too.
 step_nf_reboot_rolled_back() {
   local r

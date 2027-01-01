@@ -144,6 +144,16 @@ function ClassRow({row, onUpload}: {row: UpdateRow; onUpload: () => void}) {
             ) : null}
           </p>
         ) : null}
+        {row.rollback_running ? (
+          <p className="text-muted text-sm" role="status" data-testid={`class-rollback-running-${row.class}`}>
+            {t("updates.row.rollbackRunning")}
+          </p>
+        ) : null}
+        {row.rollback_error ? (
+          <p className="text-sm text-(--danger-text)" data-testid={`class-rollback-${row.class}`}>
+            {t("updates.row.rollbackFailed")}
+          </p>
+        ) : null}
         {offlineOnly || way === "host" ? (
           <div className="bg-default flex flex-col gap-2 rounded-(--radius-box) p-3 text-sm" data-testid={`class-offline-${row.class}`}>
             <p className="font-medium">{offlineOnly ? t("updates.offline.title") : t("updates.offline.serverTitle")}</p>

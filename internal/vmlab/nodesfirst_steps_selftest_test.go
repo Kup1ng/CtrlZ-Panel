@@ -25,12 +25,10 @@ SCENARIO=nodesfirst
 // Catches: a script of the scenario that runs a command as another user where the ssh user's home is the working directory,
 // which fails `find` (run 3, upgrade-node2).
 func TestNodesFirstLeavesTheHomeBeforeAnotherUsersCommand(t *testing.T) {
-	b, err := os.ReadFile(filepath.Join(scriptDir(t), "steps-nodesfirst.sh"))
-	if err != nil {
-		t.Fatal(err)
-	}
+	// The ship of a bundle is in nodeslib.sh, which the scenario firstcat shares.
+	b := readScript(t, "steps-nodesfirst.sh") + "\n" + readScript(t, "nodeslib.sh")
 	inScript, inUnit, left, seen := false, false, false, 0
-	for i, line := range strings.Split(strings.ReplaceAll(string(b), "\r", ""), "\n") {
+	for i, line := range strings.Split(strings.ReplaceAll(b, "\r", ""), "\n") {
 		switch {
 		case !inScript:
 			inScript, left = strings.HasSuffix(line, "<<'SH'") || strings.Contains(line, "<<'SH' "), false
@@ -46,7 +44,7 @@ func TestNodesFirstLeavesTheHomeBeforeAnotherUsersCommand(t *testing.T) {
 		case strings.HasPrefix(strings.TrimSpace(line), "runuser "):
 			seen++
 			if !left {
-				t.Errorf("steps-nodesfirst.sh:%d runs as another user with no `cd /` before it: %s", i+1, line)
+				t.Errorf("line %d of the two scripts runs as another user with no `cd /` before it: %s", i+1, line)
 			}
 		}
 	}

@@ -14,6 +14,7 @@ import (
 
 	"github.com/Kup1ng/CtrlZ-Panel/internal/catalog/base"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/catalog/build"
+	"github.com/Kup1ng/CtrlZ-Panel/internal/catalog/rules"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/catalog/source"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/store"
 )
@@ -91,7 +92,7 @@ func (c *Catalog) maybeBuild(ctx context.Context, p buildPlan) (buildResult, int
 			return builtNothing, 0, nil
 		}
 		if f := newestFailed(s.versions); f != nil && doc.equal(f.Inputs) {
-			if !crashRetryOwed(f) {
+			if !rules.CrashRetryOwed(*f) {
 				return builtNothing, 0, nil
 			}
 			// The retry of a crash is the same build, so it keeps the trigger of the one that died (6.4); a release of it reads as that trigger.
@@ -162,9 +163,9 @@ func (c *Catalog) maybeBuild(ctx context.Context, p buildPlan) (buildResult, int
 		default:
 			// `build_timeout` tells whoever reads the report that the lists or the host are too slow for the limit, which a fault in a list does
 			// not. A build that was only too slow still has its report.
-			why := "build_error"
+			why := rules.BuildError
 			if over {
-				why = "build_timeout"
+				why = rules.BuildTimeout
 			}
 			return builtFailed, version, c.failStaged(ctx, version, out, ms, why, undo)
 		}
@@ -193,12 +194,6 @@ func newestFailed(vs []store.CatalogVersion) *store.CatalogVersion {
 type crashReport struct {
 	Crashed bool `json:"crashed"`
 	Crashes int  `json:"crashes"`
-}
-
-// crashRetryOwed says the failed version crashed for the first time: its inputs are built once more with the same trigger (6.4).
-func crashRetryOwed(v *store.CatalogVersion) bool {
-	var r crashReport
-	return json.Unmarshal(v.Report, &r) == nil && r.Crashed && r.Crashes == 1
 }
 
 // reportJSON encodes a report within the cap; a report over it keeps only the gate lines and counts, marked truncated (6.3: a cap never fails a run).

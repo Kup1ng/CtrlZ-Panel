@@ -1,6 +1,8 @@
 package adminapi
 
 import (
+	"maps"
+	"slices"
 	"testing"
 	"time"
 
@@ -135,12 +137,16 @@ func TestOpsRollbackBundleGoesBackToThePreviousRow(t *testing.T) {
 	lone := addBundle(r, "filters", 8, "active", nil)
 	addBundle(r, "geoip", 4, "previous", nil)
 	geo := addBundle(r, "geoip", 6, "active", nil)
-	staged := addBundle(r, "services", 9, "staged", nil)
-	tooOld := addBundle(r, "services", 10, "active", &floor)
+	staged := addBundle(r, "geoip", 9, "staged", nil)
+	// Services has a previous row too, and the worker would change nothing for it (p6-catalog 6.5): refused here, or the console says it asked.
+	svc := addBundle(r, "services", 10, "active", nil)
 	addBundle(r, "services", 4, "previous", nil)
 	r.post("/bundles/"+xray.ID.String()+":rollback", nil).want(422, "kind_refused")
+	r.post("/bundles/"+svc.ID.String()+":rollback", nil).want(422, "kind_refused")
 	r.post("/bundles/"+staged.ID.String()+":rollback", nil).want(409, "bundle_state")
 	r.post("/bundles/"+lone.ID.String()+":rollback", nil).want(409, "bundle_state")
+	tooOld := addBundle(r, "filters", 10, "active", &floor)
+	addBundle(r, "filters", 4, "previous", nil)
 	r.post("/bundles/"+tooOld.ID.String()+":rollback", nil).want(409, "below_min_version")
 	if len(r.f.requests) != 0 {
 		t.Fatal("a refusal queued a request")
@@ -151,5 +157,106 @@ func TestOpsRollbackBundleGoesBackToThePreviousRow(t *testing.T) {
 	}
 	if got := r.auditActions(); len(got) != 1 || got[0] != "bundle.rollback" {
 		t.Fatalf("audit = %v", got)
+	}
+	// A second one of the kind while the first waits or runs is refused (6.2 item 5). Run after the first it would find nothing to go back to,
+	// and that answer would be the newest of the kind: a failure on the page for a rollback that worked. Mutations: no check; only the waiting
+	// one counted (the running one lets a second in).
+	r.post("/bundles/"+geo.ID.String()+":rollback", nil).want(409, "rollback_open")
+	done := time.Date(2026, 12, 1, 8, 0, 0, 0, time.UTC)
+	r.f.requests[0].DoneAt, r.f.requests[0].ResultCode = &done, store.RollbackRunning
+	r.post("/bundles/"+geo.ID.String()+":rollback", nil).want(409, "rollback_open")
+	if len(r.f.requests) != 1 || len(r.f.audits) != 1 {
+		t.Fatalf("a refusal wrote: %d requests, audit %v", len(r.f.requests), r.auditActions())
+	}
+	// One kind does not hold up another, and an answered one holds up nothing.
+	filters := addBundle(r, "filters", 20, "active", nil)
+	r.post("/bundles/"+filters.ID.String()+":rollback", nil).want(202, "")
+	r.f.requests[0].ResultCode = "files_missing"
+	r.post("/bundles/"+geo.ID.String()+":rollback", nil).want(202, "")
+}
+
+// GET /updates says what became of the newest rollback of a class (6.2 item 5): the route that asked answered 202, and the class's row keeps
+// the state of the class. It fails when an answered failure is not shown (also the `import_failed` a killed worker leaves), when a waiting or
+// running one is shown as failed or not shown as running, when a failure stays after the content it wanted has gone into use (the repair's
+// publish of a rolled-back month, a restore released since), when a later daily build of the catalogue hides one, or when an older failure
+// shows behind a newer request.
+func TestOpsListUpdatesSaysARollbackThatDidNotGoBack(t *testing.T) {
+	done := time.Date(2026, 12, 1, 8, 0, 0, 0, time.UTC)
+	before, after := done.Add(-time.Hour), done.Add(time.Hour)
+	asked := func(kind, code string) store.BundleRequest {
+		r := store.BundleRequest{ID: uuid.New(), Action: "rollback", Kind: kind, Version: 1, ResultCode: code}
+		if code != "" {
+			r.DoneAt = &done
+		}
+		return r
+	}
+	active := func(kind string, at time.Time) store.Bundle {
+		return store.Bundle{ID: uuid.New(), Kind: kind, Version: 9, State: "active", ActivatedAt: &at}
+	}
+	for _, c := range []struct {
+		name     string
+		requests []store.BundleRequest
+		bundles  []store.Bundle
+		versions []store.CatalogVersion
+		want     map[gen.UpdateClassName]string
+		running  []gen.UpdateClassName
+	}{
+		{name: "none asked", bundles: []store.Bundle{active("geoip", before)}},
+		{name: "the publish was refused", requests: []store.BundleRequest{asked("geoip", "root_expired")},
+			bundles: []store.Bundle{active("geoip", before)}, want: map[gen.UpdateClassName]string{"geoip": "root_expired"}},
+		{name: "a killed worker", requests: []store.BundleRequest{asked("geoip", "import_failed")},
+			want: map[gen.UpdateClassName]string{"geoip": "import_failed"}},
+		{name: "the repair published the month", requests: []store.BundleRequest{asked("geoip", "root_expired")}, bundles: []store.Bundle{active("geoip", after)}},
+		{name: "a newer request not yet taken", requests: []store.BundleRequest{asked("geoip", "files_missing"), asked("geoip", "")},
+			running: []gen.UpdateClassName{"geoip"}},
+		// The claim the worker writes before the importer runs: a catalogue build can take minutes, and both pages poll every 15 s.
+		{name: "one that runs", requests: []store.BundleRequest{asked("filters", store.RollbackRunning)}, running: []gen.UpdateClassName{"filters"}},
+		{name: "a services request still open", requests: []store.BundleRequest{asked("services", "")}},
+		{name: "a newer rollback that went back", requests: []store.BundleRequest{asked("geoip", "files_missing"), asked("geoip", "ok")}},
+		{name: "a daily build of the catalogue since", requests: []store.BundleRequest{asked("filters", "held")},
+			bundles:  []store.Bundle{active("geoip", after)},
+			versions: []store.CatalogVersion{{State: "current", Trigger: "schedule", ReleasedAt: &after}},
+			want:     map[gen.UpdateClassName]string{"filters": "held"}},
+		{name: "a restore released before the request", requests: []store.BundleRequest{asked("filters", "held")},
+			versions: []store.CatalogVersion{{State: "current", Trigger: "restore", ReleasedAt: &before}},
+			want:     map[gen.UpdateClassName]string{"filters": "held"}},
+		{name: "the restore released since", requests: []store.BundleRequest{asked("filters", "import_failed")},
+			versions: []store.CatalogVersion{{State: "current", Trigger: "restore", ReleasedAt: &after}}},
+		// A later build replaces the restore as the current version, and the restore still went back.
+		{name: "a restore released since, then a daily build", requests: []store.BundleRequest{asked("filters", "import_failed")},
+			versions: []store.CatalogVersion{{State: "current", Trigger: "schedule", ReleasedAt: &after}, {State: "previous", Trigger: "restore", ReleasedAt: &after}}},
+		{name: "a restore that failed after its release", requests: []store.BundleRequest{asked("filters", "held")},
+			versions: []store.CatalogVersion{{State: "failed", Trigger: "restore", ReleasedAt: &after}}, want: map[gen.UpdateClassName]string{"filters": "held"}},
+		{name: "a services request of an earlier release", requests: []store.BundleRequest{asked("services", "held")}},
+	} {
+		r := newOpsRig(t)
+		r.f.requests, r.f.bundles, r.f.versions = c.requests, c.bundles, c.versions
+		var v gen.UpdatesView
+		r.get("/updates").want(200, "").into(&v)
+		got := map[gen.UpdateClassName]string{}
+		var running []gen.UpdateClassName
+		for _, it := range v.Items {
+			if it.RollbackError != nil {
+				got[it.Class] = *it.RollbackError
+			}
+			if it.RollbackRunning != nil && *it.RollbackRunning {
+				running = append(running, it.Class)
+			}
+		}
+		if !maps.Equal(got, c.want) {
+			t.Errorf("%s: rollback_error %v, want %v", c.name, got, c.want)
+		}
+		if !slices.Equal(running, c.running) {
+			t.Errorf("%s: rollback_running %v, want %v", c.name, running, c.running)
+		}
+		// The switch answers the same row, so the page does not drop the note when an admin moves it.
+		var row gen.UpdateRow
+		r.put("/updates/geoip", gen.UpdateEnabledRequest{Enabled: false}).want(200, "").into(&row)
+		if (row.RollbackError != nil) != (c.want["geoip"] != "") {
+			t.Errorf("%s: PUT answers rollback_error %v", c.name, row.RollbackError)
+		}
+		if (row.RollbackRunning != nil) != slices.Contains(c.running, "geoip") {
+			t.Errorf("%s: PUT answers rollback_running %v", c.name, row.RollbackRunning)
+		}
 	}
 }

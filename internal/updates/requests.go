@@ -28,6 +28,9 @@ const (
 
 // requests answers up to a few requests of the operators, oldest first.
 func (e *Engine) requests(ctx context.Context) error {
+	if err := e.closeAbandonedRollbacks(ctx); err != nil {
+		return err
+	}
 	for i := 0; i < maxRequestsPerTick && ctx.Err() == nil; i++ {
 		more, err := e.oneRequest(ctx)
 		if err != nil || !more {
@@ -37,14 +40,33 @@ func (e *Engine) requests(ctx context.Context) error {
 	return nil
 }
 
+// closeAbandonedRollbacks answers `import_failed` to a rollback that still says it is running. Requests run one at a time under the lease and
+// this runs before any is taken, so no such row has a rollback behind it: a worker was stopped while its importer ran, or could not write
+// the answer. It is not run again (a second rollback goes back a second step), and the page says it did not finish.
+func (e *Engine) closeAbandonedRollbacks(ctx context.Context) error {
+	return e.db.Do(ctx, func(tx Tx) error {
+		ids, err := tx.BundleRollbacksRunning(maxRequestsPerTick)
+		if err != nil {
+			return err
+		}
+		for _, id := range ids {
+			if _, err := tx.BundleRequestSettle(id, claimedCode, string(CodeImportFailed)); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+}
+
 // oneRequest takes the oldest open request. An activation is answered in the transaction that took it, because the row it changes is in
 // that transaction, so a worker that dies in the middle leaves the request open and nothing done. A fetch and a rollback are long and
 // have effects outside the transaction (files, the importer's own commits), so they end it first:
 //
 //   - a fetch is idempotent, so the answer is written afterwards and a worker that dies leaves the request open to be run again;
-//   - a rollback is not (a second one goes back a second step), so the transaction that takes it writes its answer at once, as a failure,
-//     and the result replaces that after the importer has run. A worker that dies in between leaves an answered request that says
-//     `import_failed`, never one that runs again; the status page and the importer's own rows say where the content stands.
+//   - a rollback is not (a second one goes back a second step), so the transaction that takes it answers it at once as `running`, and the
+//     result replaces that after the importer has run. A worker that dies in between leaves an answered request that never runs again,
+//     and the next one answers it `import_failed` (closeAbandonedRollbacks). `GET /updates` reads the newest rollback request of a class
+//     (6.2 item 5): `running` is a rollback in progress, and every other answer that is not `ok` is one that did not go back.
 func (e *Engine) oneRequest(ctx context.Context) (bool, error) {
 	var (
 		fetch    *store.BundleRequest
@@ -154,8 +176,9 @@ func (e *Engine) activate(tx Tx, spec Spec, r store.BundleRequest) (string, erro
 	return resultOK, e.setActiveTx(tx, spec, r.Version)
 }
 
-// claimedCode is what a rollback request says from the moment the worker takes it until the importer has answered.
-const claimedCode = string(CodeImportFailed)
+// claimedCode is what a rollback request says from the moment the worker takes it until the importer has answered. It is no code of 6.6:
+// nothing has failed yet, and a failure word here would be on the page for the whole run of a healthy rollback.
+const claimedCode = store.RollbackRunning
 
 // rollbackJob is a rollback request that passed the checks and was claimed.
 type rollbackJob struct {
@@ -164,8 +187,10 @@ type rollbackJob struct {
 	imp  Importer
 }
 
-// beginRollback judges a rollback request (6.2 item 5): only filters, services and geoip have a previous version that is content, and
-// nothing here publishes for it. A code answers the request at once.
+// beginRollback judges a rollback request (6.2 item 5): only filters and geoip have an importer that goes back by itself, and nothing
+// here publishes for it. Services has a previous version too, but its base and its import sources can take never-proxied names with them,
+// so a person returns them one at a time in the catalogue (p6-catalog 6.5): a rollback of the kind would change nothing. A code answers
+// the request at once.
 func (e *Engine) beginRollback(r store.BundleRequest) (*rollbackJob, string) {
 	kind, ok := KindByName(r.Kind)
 	class, known := ClassOfKind(kind)
@@ -173,7 +198,7 @@ func (e *Engine) beginRollback(r store.BundleRequest) (*rollbackJob, string) {
 		return nil, string(CodeKindRefused)
 	}
 	spec, _ := specOf(class)
-	if !spec.Data || spec.Class == ClassDNSRoot {
+	if !spec.Data || spec.Class == ClassDNSRoot || spec.Class == ClassServices {
 		return nil, string(CodeKindRefused)
 	}
 	imp, ok := e.importer[spec.Kind]
@@ -184,16 +209,19 @@ func (e *Engine) beginRollback(r store.BundleRequest) (*rollbackJob, string) {
 }
 
 // finishRollback runs the importer's rollback outside every transaction of ours and writes what came of it: the request's answer, and
-// active_version or the held note in the class's row. A rollback is not a try of the class (3.2 item 4: last_ok_at, the failures and
-// last_error are the source's), so none of those move.
+// active_version when it went back. A rollback is not a try of the class (3.2 item 4: last_ok_at and the failures are the source's), and its
+// failure is not written into the class's row at all: last_error holds the state of the class (a held version, a failed publish that the
+// repair clears), which a rollback that did not go back does not change. The page reads the failure from the request (6.2 item 5).
 func (e *Engine) finishRollback(ctx context.Context, job *rollbackJob) error {
 	r, lost, err := e.rollbackHoldingLease(ctx, job.imp)
 	if err != nil {
 		if ctx.Err() != nil {
+			// A stopping worker writes nothing: the request never runs again, and the next worker answers it (closeAbandonedRollbacks).
 			return ctx.Err()
 		}
-		// The request already says import_failed; the error is the machinery's, and is logged by the step.
-		return err
+		// The error is the machinery's, and is logged by the step. The importer has returned, so nothing runs any more: answer now and do
+		// not leave the page saying `running` until the next pass.
+		return errors.Join(err, e.db.Do(ctx, func(tx Tx) error { return settleRollback(tx, job.id, string(CodeImportFailed)) }))
 	}
 	if !r.Valid() {
 		r = Failed(CodeImportFailed)
@@ -201,19 +229,17 @@ func (e *Engine) finishRollback(ctx context.Context, job *rollbackJob) error {
 	code := resultOK
 	switch r.Outcome() {
 	case OutcomeHeld:
+		// Held here is no wait for an approval: the importer answers it for "there is nothing to go back to".
 		code = string(CodeHeld)
 	case OutcomeFailed:
 		code = string(r.Code())
 	}
 	err = e.db.Do(ctx, func(tx Tx) error {
-		if _, err := tx.BundleRequestSettle(job.id, claimedCode, code); err != nil {
+		if err := settleRollback(tx, job.id, code); err != nil {
 			return err
 		}
-		switch r.Outcome() {
-		case OutcomeActivated:
+		if r.Outcome() == OutcomeActivated {
 			return e.setActiveTx(tx, job.spec, int64(r.Version()))
-		case OutcomeHeld:
-			return e.noteHeldTx(tx, job.spec, r.Reason())
 		}
 		return nil
 	})
@@ -227,6 +253,17 @@ func (e *Engine) finishRollback(ctx context.Context, job *rollbackJob) error {
 	return err
 }
 
+// settleRollback writes the answer of a rollback this worker ran. Only this worker knows what became of it: when a second one took the lease
+// while the importer still ran and closed the claim as `import_failed`, the answer replaces that too.
+func settleRollback(tx Tx, id uuid.UUID, code string) error {
+	done, err := tx.BundleRequestSettle(id, claimedCode, code)
+	if err != nil || done {
+		return err
+	}
+	_, err = tx.BundleRequestSettle(id, string(CodeImportFailed), code)
+	return err
+}
+
 // rollbackHoldingLease is imp.Rollback with the lease kept. lost says the beat cancelled the importer: the pass must end (Tick reads
 // errLeaseLost). Only an answer that is the cancel's doing (an error, an invalid or a failed result) is dropped, as importHoldingLease
 // does; a rollback that finished and said Activated or Held is a fact of the importer's own tables, and is returned to be written (O3b-r5-1).
@@ -236,7 +273,7 @@ func (e *Engine) rollbackHoldingLease(ctx context.Context, imp Importer) (r Resu
 	r, err = imp.Rollback(hctx)
 	if hctx.Err() != nil && ctx.Err() == nil {
 		if err != nil || !r.Valid() || r.Outcome() == OutcomeFailed {
-			// The request stays answered import_failed, so the rollback is never run twice (O3b-r4-2).
+			// The request is answered import_failed and never taken again, so the rollback is never run twice (O3b-r4-2).
 			return Result{}, true, errors.Join(errLeaseLost, err)
 		}
 		return r, true, nil
@@ -249,18 +286,6 @@ func (e *Engine) setActiveTx(tx Tx, spec Spec, version int64) error {
 	return e.editClassTx(tx, spec, func(st *store.UpdateClass) {
 		v := version
 		st.ActiveVersion = &v
-	})
-}
-
-// noteHeldTx shows why content waits for a person (CAT's approval page is the way out) without touching the try, the success or the
-// failures of the class.
-func (e *Engine) noteHeldTx(tx Tx, spec Spec, reason string) error {
-	if reason == "" {
-		reason = "held"
-	}
-	return e.editClassTx(tx, spec, func(st *store.UpdateClass) {
-		st.LastError = string(CodeHeld)
-		st.AvailableNote = reason
 	})
 }
 

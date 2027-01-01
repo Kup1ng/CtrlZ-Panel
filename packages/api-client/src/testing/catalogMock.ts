@@ -279,11 +279,12 @@ export function createCatalogMock(initial: Partial<CatalogMockState> = {}): {sta
       const body = (call.body ?? {}) as {source?: string; replaces?: string};
       let params: unknown = body;
       if (body.source) {
+        // A person-only source is one of restore_sources; any other has a revision to go back to when the pair would return it.
         const row = state.status.restore_sources.find((r) => r.source === body.source);
-        if (!row) return fail(409, "nothing_to_restore");
-        if (row.person_only && body.replaces !== row.replaces) return fail(409, "revision_state");
+        if (!row && !state.status.pair_sources.includes(body.source)) return fail(409, "nothing_to_restore");
+        if (row && body.replaces !== row.replaces) return fail(409, "revision_state");
       } else {
-        if (!state.status.previous || state.status.restore_sources.length === 0) return fail(409, "nothing_to_restore");
+        if (!state.status.previous || state.status.pair_sources.length === 0) return fail(409, "nothing_to_restore");
         params = {};
       }
       const reply = enqueue("restore", params);

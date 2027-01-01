@@ -116,8 +116,10 @@ type adoptRig struct {
 	noNet    bool
 	nftErr   error
 	free     uint64
-	calls    []string
-	loaded   string // what nft was given to check
+	// sshd is what `sshd -T` prints; socket the Listen lines of an active ssh.socket, "" when it is not active.
+	sshd, socket string
+	calls        []string
+	loaded       string // what nft was given to check
 }
 
 func (h *adoptRig) Run(ctx context.Context, name string, args ...string) ([]byte, error) {
@@ -144,6 +146,18 @@ func (h *adoptRig) RunStdin(_ context.Context, in io.Reader, name string, args .
 		return []byte(h.packages), nil
 	case line == "systemctl list-units --failed --all --plain --no-legend --no-pager":
 		return []byte(h.failed), nil
+	case line == "systemctl is-active --quiet ssh.socket":
+		if h.socket == "" {
+			return nil, &ExitError{name, 3}
+		}
+		return nil, nil
+	case line == "systemctl show ssh.socket --property=Listen":
+		return []byte(h.socket), nil
+	case line == "sshd -T":
+		if h.sshd == "" {
+			return nil, &ExitError{name, 255}
+		}
+		return []byte(h.sshd), nil
 	case name == "systemctl" && len(args) == 3 && args[0] == "is-active" && args[1] == "--quiet":
 		if args[2] == h.inactive {
 			return nil, errors.New("inactive")
@@ -176,7 +190,7 @@ func newAdoptRig(t *testing.T) *adoptRig {
 	t.Helper()
 	root := t.TempDir()
 	at := func(p ...string) string { return filepath.Join(append([]string{root}, p...)...) }
-	h := &adoptRig{t: t, root: root, kit: newInstallKit(t), free: 30 << 30}
+	h := &adoptRig{t: t, root: root, kit: newInstallKit(t), free: 30 << 30, sshd: "port 22\nlistenaddress 0.0.0.0:22\nlistenaddress [::]:22\n"}
 	fill := adoptValues()
 	layer := "scripts/adoptlab/old-host/"
 
@@ -467,6 +481,14 @@ func TestAdoptCheckRefuses(t *testing.T) {
 		}},
 		{AdoptSSHPort, "sshd on another port", func(t *testing.T, h *adoptRig) {
 			edit(t, filepath.Join(h.env.Paths.Proc, "net", "tcp"), ":0016 ", ":08AE ")
+		}},
+		{AdoptSSHPort, "sshd configured for a second port", func(_ *testing.T, h *adoptRig) {
+			h.sshd = "port 22\nport 2222\nlistenaddress 0.0.0.0:22\nlistenaddress 0.0.0.0:2222\n"
+		}},
+		{AdoptSSHPort, "ssh.socket on another port", func(_ *testing.T, h *adoptRig) { h.socket = "Listen=[::]:2222 (Stream)\n" }},
+		// The socket still listens on 22 and takes 2222 at the next reload: the old way in would be closed after a boot.
+		{AdoptSSHPort, "ssh.socket on 22 and a configuration on another port", func(_ *testing.T, h *adoptRig) {
+			h.socket, h.sshd = "Listen=[::]:22 (Stream)\n", "port 2222\nlistenaddress 0.0.0.0:2222\n"
 		}},
 		{AdoptEnrolmentOpen, "an enrolment with no bound address", func(_ *testing.T, h *adoptRig) { h.out["db-enrolments"] = "issued|||f|f\n" }},
 		{AdoptChronyDiffers, "a server line the release has not", func(t *testing.T, h *adoptRig) {
@@ -797,6 +819,8 @@ func TestAdoptCheckOnlyReads(t *testing.T) {
 		`dpkg-query -W -f \$\{Package\} \$\{Status\}\n`,
 		`systemctl list-units --failed --all --plain --no-legend --no-pager`,
 		`systemctl is-active --quiet [a-z-]+\.(service|timer)`,
+		`systemctl is-active --quiet ssh\.socket`,
+		`sshd -T`,
 		`ip -j addr show`,
 		`ip -j -[46] route show table main`,
 		`nft -c -f -`,

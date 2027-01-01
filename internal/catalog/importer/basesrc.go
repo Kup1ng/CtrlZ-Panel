@@ -14,6 +14,7 @@ import (
 	"github.com/Kup1ng/CtrlZ-Panel/internal/catalog/base"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/catalog/check"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/catalog/parse"
+	"github.com/Kup1ng/CtrlZ-Panel/internal/catalog/rules"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/store"
 )
 
@@ -36,7 +37,7 @@ func (c *Catalog) failBase(ctx context.Context) error {
 		return err
 	}
 	row.ID = sourceBase
-	return c.markFailing(ctx, row, "bad_file")
+	return c.markFailing(ctx, row, rules.SourceBadFile)
 }
 
 // acceptBase judges a parsed base (8.1) and writes its revision. A base that fails a line marked R of 8.7, or the limits of 14, is held with the reason
@@ -276,7 +277,7 @@ func (c *Catalog) acceptOwnCuts(ctx context.Context, files base.Files, baseSHA [
 			}
 			row.ID = src.ID
 			out.failed++
-			if merr := c.markFailing(ctx, row, "bad_file"); merr != nil {
+			if merr := c.markFailing(ctx, row, rules.SourceBadFile); merr != nil {
 				return out, merr
 			}
 			continue

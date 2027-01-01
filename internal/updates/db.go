@@ -24,6 +24,7 @@ type Tx interface {
 	BundleRequestNext() (store.BundleRequest, bool, error)
 	BundleRequestDone(id uuid.UUID, at time.Time, resultCode string) (bool, error)
 	BundleRequestSettle(id uuid.UUID, from, to string) (bool, error)
+	BundleRollbacksRunning(limit int) ([]uuid.UUID, error)
 	BundleUploadsReceivedBySHA256(sha []byte) ([]store.BundleUpload, error)
 	BundleUploadsLive(limit int) ([]uuid.UUID, error)
 	BundleUploadSetState(id uuid.UUID, state, errorCode string) (bool, error)

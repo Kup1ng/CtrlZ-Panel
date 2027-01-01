@@ -22,16 +22,6 @@ DISK[panel]=50G
 ADOPT_PAGE=panel.localhost
 ADOPT_MOVED=10.77.0.119
 
-# The release is put on the panel and the tool taken out to its place as an operator does.
-step_release() {
-  vm_put panel "$REL/panel.ctrlz" "$RD/panel.ctrlz"
-  vm_put panel "$REL/ctrlz-host" "$RD/ctrlz-host"
-  vms panel "$RD" <<'SH'
-install -m 0755 -o root -g root "$1/ctrlz-host" /usr/local/sbin/ctrlz
-sync
-SH
-}
-
 # ---- the probe from outside ------------------------------------------------------------------------------------------------
 # The client asks the panel's page twice a second for as long as a case runs. `old` is the stand-in of the old web, `new` any
 # other answer of HTTP below 500, `err` a 5xx and `none` no answer. It lives on the client, so a power cut of the panel does not end it.
@@ -92,31 +82,6 @@ adopt_end() {
 adopt_closed() {
   awk -F'\t' 'NR == 1 { last = $1 } $2 == "old" || $2 == "new" { if ($1 - last > max) max = $1 - last; last = $1 } { t = $1 }
     END { if (t - last > max) max = t - last; print max + 0 }' "$1"
-}
-# adopt_tool NAME ARGS...: a command of the operator; its words go to a file and its exit status is a fact.
-adopt_tool() {
-  local name=$1 rc=0
-  shift
-  vm panel "sudo -n /usr/local/sbin/ctrlz adopt $*" >"$OUT/adopt/$ADOPT_CASE/$name.out" 2>&1 || rc=$?
-  adopt_fact "${name}_exit" "$rc"
-}
-adopt_prepare() {
-  # Both nodes hold their connection and have sent a Heartbeat, which the check of prepare asks for.
-  ag panel wait-nodes "${IP4[node1]}" "${IP4[node2]}" || log "the two nodes are not both there before prepare"
-  adopt_tool prepare prepare "$RD/panel.ctrlz"
-}
-# The nodes come back by themselves after a case, within the pause of their own retries.
-adopt_peers() { adopt_fact peers "$(ag panel wait-peers "${IP4[node1]}" "${IP4[node2]}")"; }
-# The status can be asked through a lost connection, so a session that ssh drops is asked again.
-adopt_wait() {
-  local i rc=255
-  for i in 1 2 3; do
-    rc=0
-    vm panel "sudo -n /usr/local/sbin/ctrlz adopt status --wait" >"$OUT/adopt/$ADOPT_CASE/status.out" 2>&1 || rc=$?
-    [ "$rc" = 255 ] || break
-    wait_ssh panel 300
-  done
-  adopt_fact status_exit "$rc"
 }
 # adopt_hold_at PROG STEP ARG: arm, start, and wait for the run to stand there. Fails when it never does: a fault that did not
 # come proves nothing, and the case must not go on as if it had.

@@ -128,12 +128,17 @@ func TestScriptHoldsTheImageToItsHash(t *testing.T) {
 	}
 }
 
-// Every .sh of the lab parses.
+// Every .sh of the lab parses, and so do the words of a night, which the lab copies to its machines and the night's kit takes.
 func TestLabScriptsParse(t *testing.T) {
 	files, _ := filepath.Glob(filepath.Join(scriptDir(t), "*.sh"))
 	if len(files) < 5 {
 		t.Fatalf("only %d scripts found in scripts/vmlab", len(files))
 	}
+	night, _ := filepath.Glob(filepath.Join(scriptDir(t), "..", "night", "*.sh"))
+	if len(night) == 0 {
+		t.Fatal("no words of a night found in scripts/night")
+	}
+	files = append(files, night...)
 	sh := bashPath(t)
 	for _, f := range files {
 		out, err := exec.Command(sh, "-n", filepath.ToSlash(f)).CombinedOutput()
@@ -355,7 +360,8 @@ func TestScriptWritesEveryFileTheJudgeReads(t *testing.T) {
 
 // The judge's own secrets: nothing in the script prints a variable that holds one.
 func TestScriptNeverPrintsASecretVariable(t *testing.T) {
-	text := readScript(t, "steps.sh") + readScript(t, "steps-upgrade.sh") + readScript(t, "steps-osupgrade.sh") + readScript(t, "lib.sh")
+	text := readScript(t, "steps.sh") + readScript(t, "steps-upgrade.sh") + readScript(t, "steps-osupgrade.sh") + readScript(t, "lib.sh") +
+		readScript(t, "steps-firstcat.sh") + readScript(t, "firstcatlib.sh") + readScript(t, "../night/firstcat.sh") + readScript(t, "steps-blockpage.sh")
 	for _, bad := range []string{`echo "$token"`, `echo "$pw"`, `echo "$otp"`, `echo "$secret"`, `echo "$code"`, `set -x`, `bash -x`} {
 		if strings.Contains(text, bad) {
 			t.Errorf("the lab script contains %q", bad)
