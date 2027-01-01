@@ -1,0 +1,3 @@
+Ctrl Z lab fixture licence.
+
+This text stands in for the licence of a list in the lab catalogue. It grants nothing, it is read by no person as a licence, and the lab build is the only build that carries it.
