@@ -327,7 +327,7 @@
     },
     "log_view_stuck": {
       "title": "The hub cannot follow the configuration log",
-      "text": "The hub met a configuration log it cannot follow, for example one that went back after a restore, so nodes get nothing newer from it. If the database was restored by hand, restore it again with sudo ctrlz restore full (--to picks the time), which writes the log anew. Restarting the hub alone is not enough: the hub looks well again while nodes that hold the lost changes stay where they are. This alert is not closed by itself: acknowledge it once the nodes follow again."
+      "text": "The hub met a configuration log it cannot follow, for example one that went back after a restore, so nodes get nothing newer from it. If the database was restored by hand, restore it again with sudo ctrlz restore full, which writes the log anew (--identity gives your identity file and --to picks the time; the Restore page of the technical guide has the whole line). Restarting the hub alone is not enough: the hub looks well again while nodes that hold the lost changes stay where they are. This alert is not closed by itself: acknowledge it once the nodes follow again."
     },
     "ingest_refused_after_restore": {
       "title": "Data from before the restore could not be kept for node {node}",
@@ -335,7 +335,7 @@
     },
     "node_ahead_of_log": {
       "title": "Node {node} is ahead of the panel's log",
-      "text": "This node reports a configuration number above the head of the panel's log. It usually follows a restore that went back in time. The node is never fed backwards and keeps serving what it has. If the database was restored by hand, restore it again with sudo ctrlz restore full. The alert also closes by itself once the log passes the node's number, but the node may still take nothing from that log. Until it follows again, leave this node out of an upgrade."
+      "text": "This node reports a configuration number above the head of the panel's log. It usually follows a restore that went back in time. The node is never fed backwards and keeps serving what it has. If the database was restored by hand, restore it again with sudo ctrlz restore full, with --identity for your identity file, as the Restore page of the technical guide says. The alert also closes by itself once the log passes the node's number, but the node may still take nothing from that log. Until it follows again, leave this node out of an upgrade."
     },
     "endpoint_dns_cut": {
       "title": "DNS is cut for an Endpoint on node {node}",

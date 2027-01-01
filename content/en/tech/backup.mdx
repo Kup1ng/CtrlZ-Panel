@@ -39,17 +39,21 @@ sudo systemctl stop ctrlz-backup-wal.timer ctrlz-backup-base.timer ctrlz-backup-
 sudo umount /var/backups/ctrlz/repo
 ```
 
-In `/etc/fstab`, change its mount point to `/var/backups/ctrlz`. Then mount it, move what it holds into a directory `repo` inside it, and start the timers:
+If `umount` says that the target is busy, a run is still at work. Wait, type the `umount` line again, and do not touch `/etc/fstab` before it has worked. To give up here, start the timers with the last line of the next block.
+
+In `/etc/fstab`, change its mount point to `/var/backups/ctrlz`. Then paste the next block as one piece. It mounts the disk, moves what it holds into a directory `repo` inside it, and starts the timers. A step that fails stops all that follows:
 
 ```
-sudo mount /var/backups/ctrlz
-cd /var/backups/ctrlz
-sudo mkdir repo
-sudo chown --reference=. repo
-sudo chmod --reference=. repo
-sudo find . -mindepth 1 -maxdepth 1 ! -name repo ! -name lost+found -exec mv -t repo {} +
+sudo mountpoint -q /var/backups/ctrlz || sudo mount /var/backups/ctrlz &&
+sudo sh -ec 'cd /var/backups/ctrlz
+mkdir -p repo
+chown --reference=. repo
+chmod --reference=. repo
+find . -mindepth 1 -maxdepth 1 ! -name repo ! -name lost+found -exec mv -t repo {} +' &&
 sudo systemctl start ctrlz-backup-wal.timer ctrlz-backup-base.timer ctrlz-backup-nightly.timer ctrlz-backup-clickhouse.timer
 ```
+
+Nothing is backed up until the whole block has worked, because the timers stay stopped. Do not restart the server before that. Repair what the error names and paste the block again: it goes on from where it stopped. To give up when the disk did not mount, put the old line back in `/etc/fstab`, run `sudo mount /var/backups/ctrlz/repo`, and start the timers with the last line of the block.
 
 ## Start the backups \{#init\}
 

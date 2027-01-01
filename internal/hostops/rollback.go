@@ -262,9 +262,9 @@ func (e UpgradeEnv) liveMinCode(ctx context.Context) (int64, error) {
 func RestoreLine(prev KeptRelease, switched string) (line, last string) {
 	t, ok := restoreT(switched)
 	if !ok {
-		return "sudo ctrlz restore full --release " + prev.Name + " --to <the second before the upgrade>", ""
+		return "sudo ctrlz restore full --release " + prev.Name + " --to <the second before the upgrade> --last-worked TIME --identity FILE", ""
 	}
-	return "sudo ctrlz restore full --release " + prev.Name + " --to " + t.Format(opsrec.TimeLayout), t.Add(restoreWindow).Format(opsrec.TimeLayout)
+	return "sudo ctrlz restore full --release " + prev.Name + " --to " + t.Format(opsrec.TimeLayout) + " --last-worked TIME --identity FILE", t.Add(restoreWindow).Format(opsrec.TimeLayout)
 }
 
 // restoreT is the second before the switch, the T of a restore line.

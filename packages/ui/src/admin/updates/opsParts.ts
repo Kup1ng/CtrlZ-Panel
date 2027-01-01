@@ -236,7 +236,7 @@ export function rotationCommands(installed: number): {rotate: string; install: s
   return {
     rotate: `ctrlz-root rotate --root root.json${chain} --key KEY_A --key KEY_B --out ${next}`,
     install: `sudo ctrlz root install ${next}`,
-    newCatalogKey: "sudo ctrlz keys --new catalog",
+    newCatalogKey: "sudo ctrlz keys --new catalog --out DIR",
   };
 }
 

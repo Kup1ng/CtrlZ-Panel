@@ -42,8 +42,8 @@ vmlab_scenario() {
     *) word=base ;;
   esac
   case "$word" in
-    base | faults | failover | failback | secrecy | adopt | nodesfirst | upgrade | osupgrade | firstcat | blockpage | kitback) printf '%s\n' "$word" ;;
-    *) fail "there is no lab scenario of the word the branch ${GITHUB_REF_NAME} names (base, faults, failover, failback, secrecy, adopt, nodesfirst, upgrade, osupgrade, firstcat, blockpage, kitback)" ;;
+    base | standard | faults | failover | failback | secrecy | adopt | nodesfirst | upgrade | osupgrade | firstcat | blockpage | kitback) printf '%s\n' "$word" ;;
+    *) fail "there is no lab scenario of the word the branch ${GITHUB_REF_NAME} names (base, standard, faults, failover, failback, secrecy, adopt, nodesfirst, upgrade, osupgrade, firstcat, blockpage, kitback)" ;;
   esac
 }
 note() { printf '%s\n' "$*" >> "${GITHUB_STEP_SUMMARY:-/dev/null}"; }
@@ -139,6 +139,16 @@ vmlab_judge() {
   # A green that judged nothing is worse than a red: a skip, or a -run that matches no test, exits 0.
   grep -q -- '^--- PASS: TestVMLab ' "$log" || fail "judge: no pass line for TestVMLab, so nothing was judged"
   if grep -q -- '^--- SKIP: TestVMLab ' "$log"; then fail "judge: TestVMLab skipped with CTRLZ_VMLAB=1"; fi
+  # A scenario whose machine does not fit on this runner starts none and passes as a run that did not happen. The summary must say so:
+  # a green job here is no proof of the row the scenario serves.
+  if grep -q 'vmlab: NOT RUN: ' "$log"; then
+    why=$(sed -n 's/.*vmlab: NOT RUN: //p' "$log" | head -n 1 | tr -cd 'A-Za-z0-9 ,.()-' | cut -c1-300)
+    note "### vmlab: $scenario NOT RUN"
+    note ""
+    note "No machine was started and nothing is proven: $why"
+    echo "::warning title=vmlab::$scenario NOT RUN: $why"
+    return 0
+  fi
   note "vmlab: the scenario $scenario ran to its end and TestVMLab passed over $(find "$out" -type f | wc -l | tr -d ' ') log file(s)"
 }
 

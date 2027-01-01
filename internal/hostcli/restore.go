@@ -361,7 +361,7 @@ func restoreFull(ctx context.Context, e Env, d RestoreDeps, rf *restoreFlags) in
 		}
 	}
 	if rf.identity == "-" && hasClosingOnly(fl) {
-		fmt.Fprintln(e.Stderr, "ctrlz-host restore full: --closing-only asks its answers on standard input, so the identity cannot come from there: give --identity FILE (and remove the file afterwards)")
+		fmt.Fprintln(e.Stderr, "ctrlz-host restore full: --closing-only asks its answers on standard input, so the identity cannot come from there: give --identity FILE, on your offline medium or a copy in /dev/shm (delete only such a copy afterwards)")
 		return ExitUsage
 	}
 	// Step 2 stops every service but the database, so the audit-verify of step 8 cannot exec in a running admin container: it runs in a

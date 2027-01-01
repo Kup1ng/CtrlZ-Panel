@@ -39,17 +39,21 @@ sudo systemctl stop ctrlz-backup-wal.timer ctrlz-backup-base.timer ctrlz-backup-
 sudo umount /var/backups/ctrlz/repo
 ```
 
-در `/etc/fstab` نقطهٔ اتصالش را به `/var/backups/ctrlz` تغییر دهید. بعد سوارش کنید، محتوایش را به پوشه‌ای به نام `repo` در داخلش ببرید و تایمرها را راه بیندازید:
+اگر `umount` بگوید دیسک مشغول است، اجرایی هنوز کار می‌کند. صبر کنید، خط `umount` را دوباره بزنید و تا موفق نشده به `/etc/fstab` دست نزنید. برای منصرف شدن در همین‌جا، تایمرها را با خط آخر بلوک بعدی راه بیندازید.
+
+در `/etc/fstab` نقطهٔ اتصالش را به `/var/backups/ctrlz` تغییر دهید. بعد بلوک بعدی را یک‌جا پیست کنید. دیسک را سوار می‌کند، محتوایش را به پوشه‌ای به نام `repo` در داخلش می‌برد و تایمرها را راه می‌اندازد. اگر گامی شکست بخورد، هیچ‌یک از گام‌های بعدی اجرا نمی‌شود:
 
 ```
-sudo mount /var/backups/ctrlz
-cd /var/backups/ctrlz
-sudo mkdir repo
-sudo chown --reference=. repo
-sudo chmod --reference=. repo
-sudo find . -mindepth 1 -maxdepth 1 ! -name repo ! -name lost+found -exec mv -t repo {} +
+sudo mountpoint -q /var/backups/ctrlz || sudo mount /var/backups/ctrlz &&
+sudo sh -ec 'cd /var/backups/ctrlz
+mkdir -p repo
+chown --reference=. repo
+chmod --reference=. repo
+find . -mindepth 1 -maxdepth 1 ! -name repo ! -name lost+found -exec mv -t repo {} +' &&
 sudo systemctl start ctrlz-backup-wal.timer ctrlz-backup-base.timer ctrlz-backup-nightly.timer ctrlz-backup-clickhouse.timer
 ```
+
+تا وقتی همهٔ بلوک موفق نشده، از چیزی بکاپ گرفته نمی‌شود، چون تایمرها متوقف‌اند. پیش از آن سرور را دوباره راه‌اندازی نکنید. آنچه را خطا نام می‌برد برطرف کنید و بلوک را دوباره پیست کنید: از همان‌جا که مانده ادامه می‌دهد. برای منصرف شدن وقتی دیسک سوار نشده، خط قبلی را در `/etc/fstab` برگردانید، `sudo mount /var/backups/ctrlz/repo` را بزنید و تایمرها را با خط آخر بلوک راه بیندازید.
 
 ## بکاپ‌گیری را شروع کنید \{#init\}
 

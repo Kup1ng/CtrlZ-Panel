@@ -5,7 +5,7 @@ River's own reindexer is off in the worker (`internal/worker/batchjobs`, `Reinde
 An install that ran an earlier build keeps the invalid indexes it left. They are harmless to reads and add a little write cost. Drop them once after the upgrade, as the `postgres` OS user over the socket in the postgres container:
 
 ```sh
-docker compose exec -T postgres gosu postgres psql -U postgres -d ctrlz -X -At <<'SQL'
+cd /opt/ctrlz/current/deploy/compose && sudo docker compose -f docker-compose.yml -f release.yml --env-file /etc/ctrlz/compose.env exec -T postgres gosu postgres psql -U postgres -d ctrlz -X -At <<'SQL'
 SELECT format('DROP INDEX CONCURRENTLY river.%I', c.relname)
 FROM pg_index i JOIN pg_class c ON c.oid = i.indexrelid JOIN pg_namespace n ON n.oid = c.relnamespace
 WHERE n.nspname = 'river' AND NOT i.indisvalid AND c.relname LIKE '%ccnew%'

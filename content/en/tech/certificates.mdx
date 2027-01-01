@@ -95,15 +95,15 @@ Removing the records does not bring `ctrlz-acme-renew` back by itself. As long a
 
 <Steps>
 
-1. Turn the hourly run off: `systemctl disable --now ctrlz-cert-apply.timer`.
-2. Run the script once as a first installation, with `CTRLZ_ACME_FIRST=1`. The command is in `deploy/host/README.md` under "Install"; if the script was removed, install it from there first.
-3. Turn its timer on: `systemctl enable --now ctrlz-acme-renew.timer`.
+1. Turn the hourly run off: `sudo systemctl disable --now ctrlz-cert-apply.timer`.
+2. Run the script once, as root, as a first installation, with `CTRLZ_ACME_FIRST=1`. The command is in `deploy/host/README.md` under "Install"; if the script was removed, install it from there first.
+3. Turn its timer on: `sudo systemctl enable --now ctrlz-acme-renew.timer`.
 
 </Steps>
 
 - An upgrade (`ctrlz upgrade`) turns the hourly run on again, and `domain-apply.sh` run by hand serves the certificate of the panel again. After either, do the three steps again.
 - While the hourly run is off, no upload and no choice for these three hosts is applied by itself, and the Certificates page still names the certificate of the panel as the one served.
-- Once every certificate the panel issued for these hosts has ended, turn the hourly run on again: `systemctl enable --now ctrlz-cert-apply.timer`.
+- Once every certificate the panel issued for these hosts has ended, turn the hourly run on again: `sudo systemctl enable --now ctrlz-cert-apply.timer`.
 
 ### The records \{#web-records\}
 

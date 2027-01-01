@@ -63,7 +63,7 @@ func TestOpsUpgradeStatesAndCommands(t *testing.T) {
 		{"failed and rolled back", "upgrade", "failed", `{"class":"panel","rolled_back":true,"error":"unhealthy","rollback":"open","rollback_to":"26.10.0","releases":"26.10.0 26.11.0 26.12.0"}`, gen.UpgradeViewStateFailedRolledBack, true, "", []string{"sudo ctrlz rollback"}},
 		{"staged", "upgrade", "ok", `{"class":"panel","nodes_only":true,"rollback":"open","releases":"26.10.0 26.11.0 26.12.0"}`, gen.UpgradeViewStateStaged, true, "", []string{"sudo ctrlz rollback"}},
 		{"closed by min_code", "upgrade", "ok", `{"class":"panel","rollback":"min_code","rollback_to":"26.10.0","restore_until":"2026-12-04T11:59:59Z","releases":"26.10.0 26.11.0"}`, gen.UpgradeViewStateRollbackClosed, false, "min_code",
-			[]string{"sudo ctrlz restore full --release 26.10.0 --to 2026-12-04T11:59:59Z"}},
+			[]string{"sudo ctrlz restore full --release 26.10.0 --to 2026-12-04T11:59:59Z --last-worked TIME --identity FILE"}},
 		{"closed, no previous", "upgrade", "ok", `{"class":"panel","rollback":"no_previous","releases":"26.11.0"}`, gen.UpgradeViewStateRollbackClosed, false, "no_previous", nil},
 		{"open and up to date", "upgrade", "ok", `{"class":"panel","rollback":"open","rollback_to":"26.10.0","releases":"26.10.0 26.11.0"}`, gen.UpgradeViewStateUpToDate, true, "", []string{"sudo ctrlz rollback"}},
 	}

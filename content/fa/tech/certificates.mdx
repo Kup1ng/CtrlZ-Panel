@@ -95,15 +95,15 @@
 
 <Steps>
 
-1. اجرای ساعتی را خاموش کنید: `systemctl disable --now ctrlz-cert-apply.timer`.
-2. اسکریپت را یک بار به‌عنوان نصب اول اجرا کنید، با `CTRLZ_ACME_FIRST=1`. فرمانش در `deploy/host/README.md` زیر «Install» است. اگر اسکریپت را برداشته‌اید، اول از همان‌جا نصبش کنید.
-3. تایمرش را روشن کنید: `systemctl enable --now ctrlz-acme-renew.timer`.
+1. اجرای ساعتی را خاموش کنید: `sudo systemctl disable --now ctrlz-cert-apply.timer`.
+2. اسکریپت را یک بار، با دسترسی root، به‌عنوان نصب اول اجرا کنید، با `CTRLZ_ACME_FIRST=1`. فرمانش در `deploy/host/README.md` زیر «Install» است. اگر اسکریپت را برداشته‌اید، اول از همان‌جا نصبش کنید.
+3. تایمرش را روشن کنید: `sudo systemctl enable --now ctrlz-acme-renew.timer`.
 
 </Steps>
 
 - ارتقا (`ctrlz upgrade`) اجرای ساعتی را دوباره روشن می‌کند و اجرای دستی `domain-apply.sh` گواهی پنل را دوباره ارائه می‌دهد. بعد از هر کدام، سه گام را تکرار کنید.
 - تا وقتی اجرای ساعتی خاموش است، هیچ گواهی بارگذاری‌شده و هیچ انتخابی برای این سه میزبان خودبه‌خود اعمال نمی‌شود و صفحهٔ گواهی‌ها هنوز گواهی پنل را گواهی ارائه‌شده می‌داند.
-- وقتی همهٔ گواهی‌هایی که پنل برای این میزبان‌ها صادر کرده تمام شدند، اجرای ساعتی را دوباره روشن کنید: `systemctl enable --now ctrlz-cert-apply.timer`.
+- وقتی همهٔ گواهی‌هایی که پنل برای این میزبان‌ها صادر کرده تمام شدند، اجرای ساعتی را دوباره روشن کنید: `sudo systemctl enable --now ctrlz-cert-apply.timer`.
 
 ### رکوردها \{#web-records\}
 

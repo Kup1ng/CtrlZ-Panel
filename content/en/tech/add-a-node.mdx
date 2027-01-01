@@ -23,10 +23,10 @@ A node is a server that answers DNS for your users. You add one from the admin a
 
 </Steps>
 
-The `server.sh` of the release can run the same install. It takes the options of the command, plus the hash of the install script.
+The `server.sh` of the release can run the same install. It takes the options of the command, plus the hash of the install script. The token is piped in exactly as in the install command, with the space at the start of the line.
 
 ```
-sudo sh server.sh node --script-sha256 HEX [--fleet-dns-ips A,B,...] OPTIONS-OF-NODE.SH...
+ printf %s 'TOKEN' | sudo sh server.sh node --script-sha256 HEX [--fleet-dns-ips A,B,...] OPTIONS-OF-NODE.SH...
 ```
 
 Before it downloads anything it refuses a host whose own resolver names one of the node's addresses or the DNS address of another node. A node that asks itself for names would loop. After a good install it turns off the host's own downloads, because a node downloads from the panel only.

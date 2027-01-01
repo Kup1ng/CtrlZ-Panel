@@ -129,7 +129,7 @@ func upgradeCommands(open bool, reason, rollbackTo, restoreUntil string) []strin
 	// word check of opsrec, which allows spaces and dashes, so each must be what the host tool writes: a release name and a timestamp
 	// (C3-SEC-R3-6).
 	if !open && reason == "min_code" && opsrec.SafeRestoreLine(rollbackTo, restoreUntil) {
-		out = append(out, "sudo ctrlz restore full --release "+rollbackTo+" --to "+restoreUntil)
+		out = append(out, "sudo ctrlz restore full --release "+rollbackTo+" --to "+restoreUntil+" --last-worked TIME --identity FILE")
 	}
 	return append(out, "sudo ctrlz os upgrade FILE")
 }

@@ -331,7 +331,7 @@ export function upgradeClosedFixture(): UpgradeView {
     commands: [
       "sudo ctrlz upgrade FILE",
       "sudo ctrlz upgrade --nodes-only FILE",
-      "sudo ctrlz restore full --release 26.11.0 --to 2026-12-12T03:59:59Z",
+      "sudo ctrlz restore full --release 26.11.0 --to 2026-12-12T03:59:59Z --last-worked TIME --identity FILE",
       "sudo ctrlz os upgrade FILE",
     ],
     last_run: {

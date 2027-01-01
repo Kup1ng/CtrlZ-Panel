@@ -6,6 +6,7 @@ A full restore replaces the database with a backup, to the newest moment or to a
 
 - The backups, made as [Backups](/docs/tech/backup) says, on the server or copied to a new one.
 - One of the two identity files, and `verify.pub`, from your offline media.
+- A way to give that identity that leaves it on no disk of a server, because whoever takes the server later could open every backup with it. Give `--identity` a path on the offline medium, mounted there, or a copy with mode 0600 on a disk in memory, such as `/dev/shm`. Delete that copy, and only the copy, with `shred -u FILE` after the last run, whether it worked or not.
 - A server that is the old one, or a new one prepared with `install --restore` as [Install the panel server](/docs/tech/install) says.
 - Free disk for the base, the old data volume and the extraction, 2 GiB of memory for a temporary disk in memory, and a clock that is right. When the newest catalog line is later than the clock of the server, the run shows both times and asks you to [confirm them](#full).
 
@@ -17,7 +18,7 @@ A full restore replaces the database with a backup, to the newest moment or to a
 - If the clock of the server ran ahead and was set back, a recovery to a time after the jump would stop at the first change written with the wrong clock. A `--to` between the jump and the latest date that clock wrote is refused before anything stops, and the refusal names what works: a time before it, the end of the WAL (no `--to`) and a base taken since. A base taken while the clock was wrong gives back only the moment it ended.
 - The tool finds the jump from the times of the archived WAL, and it cannot always see it. A clock that was less than about 20 minutes ahead is not told apart, and a restore then loses at most about that much. The jump can also be missed when the server stood still, for longer than the clock was ahead, while the clock was wrong. Whenever the clock was set back, the plan and `ctrlz backup status` say so in a `note:` line. After such a restore, compare the newest commit that the run prints with what you expect.
 - On a running server the newest minute or two of the database may not be archived yet. A `--to` in that time is refused as after the newest WAL, with nothing changed: wait two minutes and try again.
-- `--closing-only` asks two questions while it runs, one for the machines and one for the domain, and you type `facts` or `restored` to each. They are read from standard input, so `--identity -` cannot go with it: the tool refuses with exit code 2. Give `--identity FILE`, and remove the file afterwards.
+- `--closing-only` asks two questions while it runs, one for the machines and one for the domain, and you type `facts` or `restored` to each. They are read from standard input, so `--identity -` cannot go with it: the tool refuses with exit code 2. Give `--identity FILE`, as [What you need](#before) says.
 
 ## Restore everything \{#full\}
 
@@ -34,7 +35,7 @@ sudo ctrlz restore full --last-worked TIME [--to TIME] [--release N] [--clickhou
 | `--secrets` | Puts the newest `secrets` set in place of the secret files of the server, for files that are lost or damaged. A new server takes them without it. A live server with a missing or empty secret file is refused without it. |
 | `--repo DIR` | Reads the backups from DIR, such as a copy made off the server, and writes nothing there. The recovery reads DIR and nothing else: without `--to`, WAL of this server that DIR does not hold is not replayed, also what step 3 archives. The plan warns of it before you confirm, and the run counts those segments after step 3. |
 | `--last LINE:HASH` | The newest catalog line you trust. Nothing after it is read: without `--to`, nothing past that line is replayed, also what step 3 archives. The plan warns of it and the run counts it, as for `--repo`. |
-| `--identity FILE` | Your identity file. `-` reads it from standard input. It stays in the memory of the process and in no file of the server. |
+| `--identity FILE` | Your identity file. `-` reads it from standard input. The tool keeps it in the memory of the process and writes it to no file. |
 | `--verify-key FILE` | Your `verify.pub`. Without it the key on the server is used. |
 | `--confirm TEXT` | See below. |
 | `--resume` | Goes on with the restore that `restore.json` records, with the flags, the time and the base it holds: a `--to` typed again is ignored. After `--repo`, give the same `--repo DIR` again: a resume without it, or with another, is refused. If that directory is gone, a copy of the same backups put at the same path serves. The `--last` line is kept and need not be given. |
@@ -78,7 +79,7 @@ Then run both restores without `--repo`, and give `--verify-key FILE` to the fir
 - The server or its repository is not trusted, for example after a break-in, or it is damaged: do not merge. The `cp` line keeps every file the server already has, so the restore would read the doubtful or damaged ones. Move the whole repository directory aside, so that nothing is left at its path, and run again with `--repo COPY`. Add `--last LINE:HASH` when a break-in is possible. The restore then builds a new repository from the copy. What this server wrote after the copy was last pulled does not come back, except what the facts bring. This works only with a database that does not record the earlier restore, for example one whose data directory you have moved aside too. With a database that records it, the run stops at step 8, after the data moved. After a restore with `--last`, follow [Restore without trusting the thief](/docs/tech/compromise#anchor) instead. Delete `repo.aside` once you no longer need it, at the latest 35 days later, because it holds data that users may have erased since:
 
 ```
-sudo mv /var/backups/ctrlz/repo /var/backups/ctrlz/repo.aside
+sudo mv -T /var/backups/ctrlz/repo /var/backups/ctrlz/repo.aside
 ```
 
 If the off-site copy was set up on this server, the restore gives the new repository to the pull account again. On a rebuilt server, or when the restore says that the account may not be able to read the repository, run `sudo ctrlz backup allow-pull --from ADDRESS --key FILE` again.
@@ -88,10 +89,12 @@ If the off-site copy was set up on this server, the restore gives the new reposi
 1. On the old server only: stop PostgreSQL, save the segments that still wait, and move the data directory aside. Nothing is deleted.
 
    ```
-   sudo sh /opt/ctrlz/current/scripts/host-backup.sh pg-stop
-   sudo ctrlz backup run wal
-   sudo mv /var/lib/docker/volumes/ctrlz_pgdata/_data/18/docker /var/lib/docker/volumes/ctrlz_pgdata/_data/18/docker.broken
+   sudo sh /opt/ctrlz/current/scripts/host-backup.sh pg-stop &&
+   sudo ctrlz backup run wal &&
+   sudo mv -T /var/lib/docker/volumes/ctrlz_pgdata/_data/18/docker /var/lib/docker/volumes/ctrlz_pgdata/_data/18/docker.broken
    ```
+
+   A step that fails stops those after it. Repair what it names and paste the block again. If only `backup run wal` cannot be made to work, type the `mv` line alone: the segments that waited are then only in `docker.broken`, and the restore ends before them.
 
 2. Restore to the end of the WAL, without `--to`. `LAST` is when the server last worked. On a new server this is the normal restore, with `--verify-key FILE`.
 
@@ -154,22 +157,41 @@ sudo sh /opt/ctrlz/current/scripts/domain-apply.sh --certs-only
 
 The state of a restore is in `restore.json`. While it is open, every command that would start services ends with exit code 30, `restore_open`, and the panel service does not start at boot.
 
-```
-sudo ctrlz restore abort
-sudo ctrlz restore abort --put-data-back
-sudo ctrlz restore cleanup
-sudo ctrlz restore rotate-endpoint
-sudo ctrlz restore phone TENANT
-```
-
 - `restore full --resume` goes on from the step that stopped. Each step can be repeated. Type it with the same `--repo DIR` as the run had, if it had one.
 - A restore without `--to` says so when a segment is missing among the WAL that step 3 archived: recovery ends before it, and `--resume` goes on in the same way.
 - `restore full --resume --skip-clickhouse REASON` gives up a ClickHouse step that cannot finish. `--skip-end-test REASON` closes a restore whose only failing checks are HTTPS, the compiler or the hub.
-- `restore abort` is allowed until the data has moved. It removes `restore.json` and starts the services.
-- `restore abort --put-data-back` undoes a restore after the data has moved: it stops everything, puts the data directory of before the restore back, removes what the restore built and the facts it saved, takes out any key line that step 8 had put back, and starts the services. Nothing written before the restore is lost, since that data is the newest there is. It is refused once step 8 has finished, and after the data has moved also for a restore that replaces the secret files (`--secrets`) or moves to another release (`--release`). If it is stopped half way, or the services do not start, run it again. From then on `--resume` is refused. If it says that a key line could not be taken out, take that line out of the key file by hand. Do this only here: after a finished restore the rows still need such a line, and `sudo ctrlz rekey DOMAIN` takes it out.
-- `restore cleanup` removes the old data volume of a finished restore now. It and the nightly run also remove anything that an undone restore could not remove itself.
-- `restore rotate-endpoint` finishes giving a new identity to the Endpoints that `restore.json` still lists.
-- `restore phone TENANT` lists the account's number and the kept ones, masked and numbered, and asks. It refuses a number that another account has, sets the one you choose, ends the user's sessions and writes an audit note.
+
+Each of the commands below is for its own case. Type only the one for yours.
+
+`restore rotate-endpoint` finishes giving a new identity to the Endpoints that `restore.json` still lists.
+
+```
+sudo ctrlz restore rotate-endpoint
+```
+
+`restore phone TENANT` lists the account's number and the kept ones, masked and numbered, and asks. It refuses a number that another account has, sets the one you choose, ends the user's sessions and writes an audit note.
+
+```
+sudo ctrlz restore phone TENANT
+```
+
+`restore abort` is allowed until the data has moved. It removes `restore.json` and starts the services.
+
+```
+sudo ctrlz restore abort
+```
+
+**The next command discards the restored data and what the restore built.** `restore abort --put-data-back` undoes a restore after the data has moved: it stops everything, puts the data directory of before the restore back, removes what the restore built and the facts it saved, takes out any key line that step 8 had put back, and starts the services. Nothing written before the restore is lost, since that data is the newest there is. It is refused once step 8 has finished, and after the data has moved also for a restore that replaces the secret files (`--secrets`) or moves to another release (`--release`). If it is stopped half way, or the services do not start, run it again. From then on `--resume` is refused. If it says that a key line could not be taken out, take that line out of the key file by hand. Do this only here: after a finished restore the rows still need such a line, and `sudo ctrlz rekey DOMAIN` takes it out.
+
+```
+sudo ctrlz restore abort --put-data-back
+```
+
+**The next command deletes the data of before the restore for good, and it does not ask.** Compare the data first, as step 6 says. `restore cleanup` removes the old data volume of a finished restore now. It and the nightly run also remove anything that an undone restore could not remove itself.
+
+```
+sudo ctrlz restore cleanup
+```
 
 **If the database refuses the facts.** Step 8 applies [the facts](#facts) to the restored database. If a rule of the database refuses one of them, the whole of that step is rolled back, and the command names the table, the rule and the SQLSTATE. `--resume` gets the same answer from the same `ctrlz-host`. The tool leaves no fact out: each one ends, holds or removes something, and a restore without it would bring that back. So either undo the restore with `restore abort --put-data-back`, or finish it with `--resume` from a `ctrlz-host` that handles the rule. Report the table and the rule in both cases. They are names of the database and hold no data of any account.
 
@@ -199,7 +221,7 @@ The release file is the panel file of any release, the installed one or another,
 sudo ctrlz restore rehearse --release panel-<version>.ctrlz --root-hash <sha256 of root.json> --here --identity FILE
 ```
 
-`--here` is needed there because the server receives your identity. To keep the identity off the server, rehearse on another machine with Docker from the [off-site copy](/docs/tech/backup#offsite):
+`--here` is needed there because the server receives your identity. Here and on another machine, give it as [What you need](#before) says, and delete a copy in `/dev/shm` with `shred -u FILE` after the run, also after a failed one. To keep the identity off the server, rehearse on another machine with Docker from the [off-site copy](/docs/tech/backup#offsite):
 
 ```
 sudo ./ctrlz-host restore rehearse --release panel-<version>.ctrlz --root-hash <sha256 of root.json> --root-file root.json --repo /var/lib/ctrlz-copy --verify-key /root/verify.pub --identity FILE

@@ -82,7 +82,7 @@ func TestUpgradeWayBackClosedByMinCodeNamesTheRestore(t *testing.T) {
 		t.Errorf("link %s, rollback %q", k.link(), st.Rollback)
 	}
 	// T is one second before the switch, the last day 14 days after it, and the line names the previous release.
-	want := "sudo ctrlz restore full --release 26.11.0 --to 2026-12-04T11:59:59Z"
+	want := "sudo ctrlz restore full --release 26.11.0 --to 2026-12-04T11:59:59Z --last-worked TIME --identity FILE"
 	if !strings.Contains(k.out.String(), want) || !strings.Contains(k.out.String(), "2026-12-18T11:59:59Z") {
 		t.Errorf("the restore line is not in %q", k.out)
 	}

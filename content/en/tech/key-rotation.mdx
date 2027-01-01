@@ -54,10 +54,10 @@ The server installs it with `sudo ctrlz root install FILE`. See [The offline roo
 The catalog key signs the data bundles of the panel.
 
 ```
-sudo ctrlz keys --new catalog [--out DIR]
+sudo ctrlz keys --new catalog --out DIR
 ```
 
-This makes a new `catalog_key`. The old key's id stays the panel's until a root that names the new key is installed, and the old private key is kept as `catalog_key.<id>.old`. Until that root is installed, publishing of data bundles fails. Make that root on the offline machine, the way the policy steps do. OLD is the public half of the key the current root names, and NEW is the public half that `keys --new catalog` printed. Give both, and the public half of your offline catalog key, `catalog_offline.key.pub`, because `--catalog-pub` is the whole list the new root names:
+This makes a new `catalog_key` and writes its public half to `DIR/catalog_key_pub`, a file to take to the offline machine. The old key's id stays the panel's until a root that names the new key is installed, and the old private key is kept as `catalog_key.<id>.old`. Until that root is installed, publishing of data bundles fails. Make that root on the offline machine, the way the policy steps do. OLD is the public half of the key the current root names, and NEW is that `catalog_key_pub`. Give both, and the public half of your offline catalog key, `catalog_offline.key.pub`, because `--catalog-pub` is the whole list the new root names:
 
 ```
 ./ctrlz-root rotate --root root/root.json --key FILE --key FILE --catalog-pub OLD --catalog-pub NEW --catalog-pub catalog_offline.key.pub --out root-2.json

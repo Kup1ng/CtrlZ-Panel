@@ -98,13 +98,17 @@ The run works in a systemd unit of its own, `ctrlz-upgrade-run.service`. The com
 ```
 sudo ctrlz upgrade --status
 sudo ctrlz upgrade --status --wait
-sudo systemctl stop ctrlz-upgrade-run.service
 ```
 
 - `upgrade --status` shows the newest run: the two releases, the step, the try, and the end of the log. It exits with code 31 while a run is open, and for the moment after its end in which the unit writes the record.
 - With `--wait` it follows the log until the run ends.
-- `systemctl stop` pauses the run. The same command, typed again, takes it up at once, and a restart of the server takes it up too.
 - While a run is at work, a second `upgrade` or `rollback` is refused with code 31 and the line that shows how to look.
+
+To pause the run, stop its unit. This is not how you stop watching: the panel may be down until the run goes on. The same command, typed again, takes it up at once, and a restart of the server takes it up too.
+
+```
+sudo systemctl stop ctrlz-upgrade-run.service
+```
 
 <Warning>
   The upgrade that first brings this unit to your server is typed with the tool you already have, so that one run still works in your terminal. Keep the session open until it ends, for example inside `tmux`.

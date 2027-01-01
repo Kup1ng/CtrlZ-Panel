@@ -853,7 +853,7 @@ func TestRestoreLineOfARepeatedOrChainedRollbackCountsFromTheReleaseInUse(t *tes
 		if code := Rollback(context.Background(), RollbackConfig{}, k.env); code != UpgradeWayBackClosed {
 			t.Fatalf("the second rollback: exit %d\n%s", code, k.out)
 		}
-		want := "--to " + t1.Add(-time.Second).UTC().Format(opsrec.TimeLayout)
+		want := "--to " + t1.Add(-time.Second).UTC().Format(opsrec.TimeLayout) + " --last-worked TIME --identity FILE"
 		if got := restoreLineOf(k.out.String()); !strings.HasSuffix(got, want) {
 			t.Errorf("the line %q does not end with %q (the second before 26.12.0 went in use)", got, want)
 		}

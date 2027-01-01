@@ -66,7 +66,8 @@ func TestTechDocsPacketFilterStepRemovesEveryCountedRule(t *testing.T) {
 			"{hooks}", "{words}", "{inbound}", "{ports}", "{replies}", "{output}", "{floor}", "{clock}", "{nat}")
 		wantAll(t, lang+" runbook.hostFilter.steps.remove", wordsOf(t, lang, "nodes.json", "runbook", "hostFilter", "steps", "remove"),
 			"{ban}", "{invalid}", "{echo}", "{inbound}", "{icmp}",
-			"{multicast}", "{icmpsix}", "{output}", "{cloud}", "{platform}")
+			"{multicast}", "{icmpsix}", "{output}", "{cloud}", "{platform}", "{loopback}", "{xtmatch}", "{xtmatches}", "{banaction}")
+		wantAll(t, lang+" runbook.hostFilter.steps.provider", wordsOf(t, lang, "nodes.json", "runbook", "hostFilter", "steps", "provider"), "{replies}")
 	}
 	for lang, w := range map[string]struct{ mayStay, first, old string }{
 		"en": {"these do not count and may stay", "starting with the one the journal names", "only a rule that matches nothing"},
@@ -80,13 +81,28 @@ func TestTechDocsPacketFilterStepRemovesEveryCountedRule(t *testing.T) {
 	}
 	wantAll(t, "NFT_TERMS", terms, `ports: "53, 80, 443, 853, 5300, 9444, 20000-20255"`, `replies: "10240-41999"`, `floor: "10240"`,
 		`clock: "123, 4460"`, `inbound: "ingress, prerouting, input"`, `ban: "fail2ban"`, `invalid: "ct state invalid"`, `echo: "echo-request"`, `icmp: "ICMP"`,
-		`icmpsix: "ICMPv6"`, `multicast: "ff00::/8"`, `cloud: "169.254.0.0/16"`, `platform: "168.63.129.16"`)
+		`icmpsix: "ICMPv6"`, `multicast: "ff00::/8"`, `cloud: "169.254.0.0/16"`, `platform: "168.63.129.16"`,
+		`loopback: "127.0.0.0/8"`, `xtmatch: "xt match"`, `xtmatches: "conntrack, icmp, multiport"`, `banaction: "banaction = nftables"`)
+	// An operator who filters at the provider instead must not lose the way into the host or the replies the node waits for, and a
+	// port another service needs closed must not be open between step 3 and step 4. A block of a source made on the host is a rule
+	// the node counts, so no text may send it there.
+	for lang, w := range map[string]struct{ first, ssh, source string }{
+		"en": {"before you remove it (step 4)", "TCP 22", "block a source at the provider"},
+		"fa": {"پیش از برداشتنش", "TCP ۲۲", "یک مبدا را نزد ارائه‌دهنده ببندید"},
+	} {
+		wantAll(t, lang+" runbook.hostFilter.steps.remove", wordsOf(t, lang, "nodes.json", "runbook", "hostFilter", "steps", "remove"), w.first)
+		wantAll(t, lang+" runbook.hostFilter.steps.provider", wordsOf(t, lang, "nodes.json", "runbook", "hostFilter", "steps", "provider"), w.ssh)
+		wantAll(t, lang+" runbook.outside.text", wordsOf(t, lang, "nodes.json", "runbook", "outside", "text"), w.source)
+	}
+	wantAll(t, "packet filter step 4 of the file", runbookItem(t, "Packet filter on a node host", "4"), "TCP 22", "10240 to 41999")
+	wantAll(t, "the section outside the panel of the file", slurp(t, filepath.Join(repoRoot(t), "docs", "runbooks", "p4-nodes.md")), "Block a source at the provider")
 	wantAll(t, "packet filter step 2 of the file", runbookItem(t, "Packet filter on a node host", "2"),
 		"53, 80, 443, 853, 5300, 9444 and 20000 to 20255", "10240 to 41999", "every port from 10240 up, 123, 4460", "type `nat`")
 	item := runbookItem(t, "Packet filter on a node host", "3")
 	wantAll(t, "packet filter step 3 of the file", item, "every rule that step 2 counts", "starting with the one the journal names",
 		"these do not count and may stay", "a ban on port 22", "fail2ban", "ct state invalid drop", "icmp type echo-request",
-		"a rule for a destination address that is not the node's", "a chain whose policy is drop, still count",
+		"a rule for a destination address this host does not hold", "`127.0.0.0/8` and every address of the host count as the node's",
+		"before you remove it (step 4)", "`xt match`", "banaction = nftables", "a chain whose policy is drop, still count",
 		"`ip6 daddr ff00::/8`) placed after an accept of ICMPv6", "`169.254.0.0/16` or is `168.63.129.16`", "unless it can stop UDP 53")
 	if strings.Contains(item, "Only a rule that matches nothing") {
 		t.Error("packet filter step 3 of the file says again that only a rule about unused TCP ports may stay")
