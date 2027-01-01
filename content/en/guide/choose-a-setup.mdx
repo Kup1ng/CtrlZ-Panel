@@ -1,0 +1,39 @@
+# Choose a way to set up a device \{#choose-a-setup\}
+
+Open an Endpoint and press **Help me configure**. The dialog offers four things.
+
+| Choice | What it gives you |
+|---|---|
+| **Automatic setup** | A profile or a setting ready to install, such as the Apple profile, the Windows commands, the Linux script, a browser policy or the Private DNS host name |
+| **Manual setup** | The steps for each device, one at a time, with the buttons and menus by name |
+| **See resolvers** | Every address and DNS stamp of the Endpoint, ready to copy |
+| **Copy setup link** | A link that opens a setup page without an account, for a person who has no login |
+
+The pages of this guide for each device show the same steps as Manual setup, from the same source, so they cannot disagree with the panel.
+
+## Pick the page for your device \{#pick-your-device\}
+
+| Device | Page | Encrypted | Notes |
+|---|---|---|---|
+| Windows | [Windows](/docs/guide/windows) | Windows 11 | Windows 10 uses Plain DNS |
+| Mac | [Mac](/docs/guide/mac) | With the Apple profile | The manual way is Plain DNS |
+| Linux | [Linux](/docs/guide/linux) | systemd-resolved over TLS | |
+| iPhone and iPad | [iOS](/docs/guide/ios) | Apple profile | |
+| Android | [Android](/docs/guide/android) | Private DNS host name | |
+| Chrome | [Chrome](/docs/guide/chrome) | DoH | Only the browser |
+| Edge | [Edge](/docs/guide/edge) | DoH | Only the browser |
+| Brave | [Brave](/docs/guide/brave) | DoH | Only the browser |
+| Firefox | [Firefox](/docs/guide/firefox) | DoH | Only the browser |
+| Apple TV | [Apple TV](/docs/guide/apple-tv) | Apple profile | The manual way is Plain DNS |
+| Android TV | [Android TV](/docs/guide/android-tv) | No | Plain DNS |
+| Fire TV | [Fire TV](/docs/guide/fire-tv) | No | Plain DNS, or the router |
+| Samsung TV | [Samsung TV](/docs/guide/samsung-tv) | No | Plain DNS |
+| Router | [Router](/docs/guide/router) | No | Every device behind it, Plain DNS |
+
+A device that has no page here, such as a firewall or a NAS, can usually take two DNS addresses. Follow the router page, and use the addresses from **See resolvers**. For a device that will not use an Endpoint, the [Free DNS page](/free-dns) gives two plain addresses with no filter.
+
+## Which protocol \{#which-protocol\}
+
+Prefer an encrypted way where the device offers one, and Plain DNS where it does not. The reasons are in [What each protocol shows the network](/docs/guide/protocols). The order of the two addresses is in [The main and the fallback address](/docs/guide/main-and-fallback).
+
+When you are done, [check your setup](/docs/guide/check-your-setup).

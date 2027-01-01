@@ -1,0 +1,80 @@
+# Set the DNS zone \{#dns-zone\}
+
+The DNS zone is the name the nodes answer for, for example `dns.example.com`. The names your users put on their devices are under it. This page comes after [the first sign-in](/docs/tech/first-login). Set the zone before you [add a node](/docs/tech/add-a-node), and come back for the records when the nodes are there. The names and addresses below are examples.
+
+## Set it first \{#why\}
+
+Nothing stops you from going on without a zone: neither the enrolment page nor the panel refuses it. A node that is installed then answers only for a placeholder, `dns.ctrlz.invalid`, and no Endpoint has a host name that a device can use.
+
+## Save the zone \{#set\}
+
+The zone starts with `dns.`, followed by a domain of your own. The panel host and the admin host must not be the zone or a name under it.
+
+<Steps>
+
+1. In the admin app open the [Domain page](/domain).
+2. In "DNS zone", type `dns.` and your domain. Leave the panel host and the admin host as they are.
+3. Press "Save the domain". The page may ask for a fresh code from your authenticator.
+4. The zone is live at once, and the first zone starts no transition. The page then says "Apply pending". Run the command it shows on the panel server.
+
+</Steps>
+
+```
+sudo sh /opt/ctrlz/current/scripts/domain-apply.sh
+```
+
+To change a zone that is already set, read [Change the domain](/docs/tech/change-the-domain) first.
+
+## The records at your domain \{#records\}
+
+Do this when the nodes are confirmed, approved and in a pair, as [Add a node](/docs/tech/add-a-node) says. You need two things for each node, both on the [Nodes page](/nodes): its slot, and its DNS advertised address.
+
+Each node is a name server of the zone, named by its slot: the node in slot 1 is `ns1.dns.example.com`, the node in slot 2 is `ns2.dns.example.com`.
+
+At the registrar or DNS provider that holds `example.com`, add these records to `example.com`:
+
+| Name | Type | Value |
+|---|---|---|
+| `dns.example.com` | NS | `ns1.dns.example.com` |
+| `dns.example.com` | NS | `ns2.dns.example.com` |
+| `ns1.dns.example.com` | A | `192.0.2.21`, the address of the node in slot 1 |
+| `ns2.dns.example.com` | A | `192.0.2.22`, the address of the node in slot 2 |
+
+- The two A records are the glue. Without them nobody can find the name servers of the zone, because their names are inside it.
+- Add AAAA glue as well for a node with an IPv6 address.
+- If your provider offers to proxy a record, turn that off.
+- Some providers want the name without the domain at its end: `dns`, `ns1.dns`, `ns2.dns`.
+- Add no other record at or under `dns.example.com`. The nodes answer those names.
+
+When you add or remove a node, or change its DNS address, change these records too. The panel cannot see or change them.
+
+## Check with dig \{#check\}
+
+Run these on a computer that can reach your nodes and the internet. On Ubuntu `dig` is in the package `bind9-dnsutils`.
+
+First ask a node itself, by its address:
+
+```
+dig +norecurse @192.0.2.21 dns.example.com SOA
+dig +norecurse @192.0.2.21 dns.example.com NS
+```
+
+Both must say `status: NOERROR` and have `aa` in the flags. The NS answer must name `ns1` and `ns2`. A node that has just started answers NS with `REFUSED` for up to half a minute.
+
+Then ask the name servers of your own domain for the delegation. The first command lists them. Use one of them in the second.
+
+```
+dig +short NS example.com
+dig +norecurse @NAMESERVER dns.example.com NS
+```
+
+The answer must list `ns1.dns.example.com` and `ns2.dns.example.com` under `AUTHORITY SECTION`, and their addresses under `ADDITIONAL SECTION`.
+
+Last, ask the way any device does:
+
+```
+dig +short NS dns.example.com
+dig +short ns1.dns.example.com
+```
+
+The first prints both name servers, the second the address of the node in slot 1. New records can take a few hours to be seen everywhere.
