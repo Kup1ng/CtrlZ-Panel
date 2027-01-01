@@ -216,6 +216,9 @@ func judgeStepFile(s scenario, own, shared string) []string {
 	if s.OldPanel {
 		frame[2], frame[3] = "install-panel crit step_old_panel", "install-nodes crit step_old_nodes"
 	}
+	if s.PanelOnly {
+		frame = frame[:3]
+	}
 	if len(lines) < len(frame)+1 || !slices.Equal(lines[:len(frame)], frame) || lines[len(lines)-1] != "canary-end soft step_canary_end" {
 		p.add("steps", "%s: it must begin with %v and end with the canary-end step, and runs %v", s.Word, frame, lines)
 	}
@@ -233,9 +236,9 @@ func judgeStepFile(s scenario, own, shared string) []string {
 	return p
 }
 
-// sharedScripts is what every run sources.
+// sharedScripts is what every run sources: lib.sh, infra.sh, and steps.sh with the libraries it sources.
 func sharedScripts(t *testing.T) string {
-	return readScript(t, "lib.sh") + "\n" + readScript(t, "infra.sh") + "\n" + readScript(t, "steps.sh")
+	return readScript(t, "lib.sh") + "\n" + readScript(t, "infra.sh") + "\n" + stepFile(t, scenarioBase)
 }
 
 // reSourced is how a step file sources the functions it shares with other scenarios: by the directory of the file itself, so
@@ -360,8 +363,9 @@ func TestScriptWritesEveryFileTheJudgeReads(t *testing.T) {
 
 // The judge's own secrets: nothing in the script prints a variable that holds one.
 func TestScriptNeverPrintsASecretVariable(t *testing.T) {
-	text := readScript(t, "steps.sh") + readScript(t, "steps-upgrade.sh") + readScript(t, "steps-osupgrade.sh") + readScript(t, "lib.sh") +
-		readScript(t, "steps-firstcat.sh") + readScript(t, "firstcatlib.sh") + readScript(t, "../night/firstcat.sh") + readScript(t, "steps-blockpage.sh")
+	text := stepFile(t, scenarioBase) + readScript(t, "steps-upgrade.sh") + readScript(t, "steps-osupgrade.sh") + readScript(t, "lib.sh") +
+		readScript(t, "steps-firstcat.sh") + readScript(t, "firstcatlib.sh") + readScript(t, "../night/firstcat.sh") + readScript(t, "steps-blockpage.sh") +
+		readScript(t, "steps-standard.sh")
 	for _, bad := range []string{`echo "$token"`, `echo "$pw"`, `echo "$otp"`, `echo "$secret"`, `echo "$code"`, `set -x`, `bash -x`} {
 		if strings.Contains(text, bad) {
 			t.Errorf("the lab script contains %q", bad)

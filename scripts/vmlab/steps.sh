@@ -9,6 +9,10 @@
 
 RD=/var/tmp/vmlab # a directory on each machine for what the lab puts there
 
+# The steps of `base` beside 11.6's own: install --check, the fingerprint line, the sign-in pages, the repeated install and the
+# admins' commands.
+. "$(dirname "${BASH_SOURCE[0]}")/basesteps.sh"
+
 host_sha() { cut -d' ' -f1 <"$REL/ctrlz-host.sha256"; }
 
 # panel_script runs a script on the panel as root; see vms in lib.sh. cat_remote prints one file of a machine as root.
@@ -36,14 +40,14 @@ step_boot() {
   sleep 30 # the window of 11.5 opens when this step ends, after the base image has settled
 }
 
-# The canary is a packet of the client to a documentation address nothing routes. It must appear in the log of the outside
+# The canary is a packet of the client (of the panel, in a run with no client) to a documentation address nothing routes. It must appear in the log of the outside
 # link, at the start and at the end: a log that is empty because its capture died would otherwise look like a clean run.
 step_canary_start() {
-  vm client 'for i in 1 2 3; do echo x >/dev/udp/192.0.2.1/9; sleep 1; done'
+  vm "$CANARY_ROLE" 'for i in 1 2 3; do echo x >/dev/udp/192.0.2.1/9; sleep 1; done'
   sleep 3
 }
 step_canary_end() {
-  vm client 'for i in 1 2 3; do echo x >/dev/udp/192.0.2.1/10; echo x >/dev/udp/2001:db8::1/10; sleep 1; done'
+  vm "$CANARY_ROLE" 'for i in 1 2 3; do echo x >/dev/udp/192.0.2.1/10; echo x >/dev/udp/2001:db8::1/10; sleep 1; done'
   sleep 5
 }
 
@@ -210,19 +214,28 @@ if out=$(./ctrlz-root keygen --out must-not-exist.key 2>&1); then echo "ctrlz-ro
 case $out in *"looks like the panel server"*) ;; *) echo "$out" >&2; exit 1 ;; esac
 [ ! -e must-not-exist.key ] && rm ctrlz-root
 EOF
-  # 2. the lab release, signed by a root made for this host on the offline machine.
-  make_root_offline "$WORK/root-offline"
-  "$HERE/lab-release.sh" build --out "$REL" --host-pubs "$WORK/keys-pub" --root-dir "$WORK/root-offline" >&2
+  # 2. the lab release, signed by a root made for this host: on the client, which stands for the offline machine, or, in a run with
+  # no client, on the runner itself (lab-release.sh without --root-dir).
+  if [[ " $ROLES " == *" client "* ]]; then
+    make_root_offline "$WORK/root-offline"
+    "$HERE/lab-release.sh" build --out "$REL" --host-pubs "$WORK/keys-pub" --root-dir "$WORK/root-offline" >&2
+  else
+    "$HERE/lab-release.sh" build --out "$REL" --host-pubs "$WORK/keys-pub" >&2
+  fi
   ph=$(cat "$REL/ROOTHASH")
   state_set root_hash "$ph"
   vm_put panel "$REL/panel.ctrlz" "$RD/panel.ctrlz"
   vm_put panel "$REL/root.json" "$RD/root.json"
+  # Before anything is installed, and only in `base`: `install --check` must change nothing (T-362). It never ends this step.
+  [ "${LAB_BASE:-}" != 1 ] || check_install "$sha" "$ph" || log "the install --check part did not run to its end"
   # 3. the install, with the first admin's name on standard input: the prompt path of --admin-username (10.10.1). The repeat runs below give it with
   # the flag, so both ways of giving the name are run by the lab.
   rc=0
-  vms panel "$RD" "$sha" "$ph" "$PANEL_HOST" "$ADMIN_HOST" "${IP4[panel]}" "$ADMIN_USER" "$PANEL_PROFILE" <<'EOF' || rc=$?
+  # In `base` the first install also names the client as a time source (it serves none), so that the repeated install without
+  # --ntp has sources to keep.
+  vms panel "$RD" "$sha" "$ph" "$PANEL_HOST" "$ADMIN_HOST" "${IP4[panel]}" "$ADMIN_USER" "$PANEL_PROFILE" "${LAB_BASE:+${IP4[client]}}" <<'EOF' || rc=$?
 printf '%s\n' "$7" | sh "$1/server.sh" panel --host-bin "$1/ctrlz-host" --host-sha256 "$2" install \
-  --root-hash "$3" --root "$1/root.json" --hub-host "$6" --panel-host "$4" --admin-host "$5" --profile "$8" "$1/panel.ctrlz"
+  --root-hash "$3" --root "$1/root.json" --hub-host "$6" --panel-host "$4" --admin-host "$5" --profile "$8" ${9:+--ntp "$9"} "$1/panel.ctrlz"
 EOF
   printf 'panel\t%s\n' "$rc" | out_append install/first.tsv
   [ "$rc" = 0 ] # exit 3 here would be a nil `ImportBundle`; ctrlz-host fills it with the real import (hostcli.opsEnv), so a non-zero exit is the import's own refusal
@@ -336,10 +349,10 @@ wait_heartbeat() { # ROLE SECONDS
 }
 
 # The positive checks of 11.5's panel row that a green step does not already show (login, enrolment and Heartbeat are what
-# install-nodes does, and it fails when one of them does): the status the client gets for the front page of a host of the panel
-# (the web images of a lab release are placeholder pages that answer 200), and whether the first publish reached a node.
+# install-nodes does, and it fails when one of them does): the status the client gets for the sign-in page of a host of the panel
+# (`/` of a real dashboard redirects there), and whether the first publish reached a node.
 dashboard_status() { # HOST
-  vm client "curl -sk --max-time 20 -o /dev/null -w '%{http_code}' --resolve '$1:443:${IP4[panel]}' https://$1/" 2>/dev/null || true
+  vm client "curl -sk --max-time 20 -o /dev/null -w '%{http_code}' --resolve '$1:443:${IP4[panel]}' https://$1/fa/login" 2>/dev/null || true
 }
 node_published() { # ROLE: ok when the node applied a config and has none left to apply
   local id; id=$(state_get "node_id_$1")
@@ -429,17 +442,25 @@ panel_healthy_soon() {
 }
 
 # panel_dump NAME: the state of every container of the stack and the last 80 lines of each that is not healthy, in
-# health/NAME.txt. Without it a panel that does not come back leaves only a login that answered 503.
+# health/NAME.txt. Without it a panel that does not come back leaves only a login that answered 503. The file is part of a
+# public artifact, so every line is cut at 300 characters, and of the two dashboards, whose compiled code holds HeroUI Pro, a
+# longer line is dropped whole. The worker's log copies elsewhere (firstcat) name that one service and so hold no such code.
 panel_dump() {
   { vms panel <<'EOF' || echo "the panel could not be read"; } 2>&1 | out_redact | out_put "health/$1.txt"
 docker ps -a --filter label=com.docker.compose.project=ctrlz --format '{{.Names}} {{.Status}}'
 for c in $(docker ps -aq --filter label=com.docker.compose.project=ctrlz); do
-  s=$(docker inspect -f '{{.Name}} {{.State.Status}} exit={{.State.ExitCode}} restarts={{.RestartCount}} health={{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}}' "$c")
+  s=$(docker inspect -f '{{.Name}} {{.State.Status}} exit={{.State.ExitCode}} restarts={{.RestartCount}} oom={{.State.OOMKilled}} health={{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}}' "$c")
   case $s in
     *' running '*health=healthy | *' running '*health=none | *' exited exit=0 '*) continue ;;
   esac
   printf '== %s\n' "$s"
-  docker logs --tail 80 "$c" 2>&1
+  case $(docker inspect -f '{{index .Config.Labels "com.docker.compose.service"}}' "$c") in
+    web-panel | web-admin)
+      # A Node process that throws prints the source line of the throw, and in the compiled dashboards one line can be a
+      # large part of HeroUI Pro. A cut would still publish its first part, so a long line goes whole.
+      docker logs --tail 80 "$c" 2>&1 | awk '{ if (length($0) > 300) printf "[line of %d characters left out]\n", length($0); else print }' ;;
+    *) docker logs --tail 80 "$c" 2>&1 | cut -c1-300 ;;
+  esac
 done
 EOF
 }
@@ -500,7 +521,7 @@ step_ipv6_fetch() {
   local v6=${IP6[panel]}
   fetch() { # phase
     local r1=0 r2=0
-    vm client "curl -sk --max-time 20 -o /dev/null -w '%{http_code}' --resolve '$PANEL_HOST:443:[$v6]' https://$PANEL_HOST/" >"$WORK/c1" 2>/dev/null || r1=$?
+    vm client "curl -sk --max-time 20 -o /dev/null -w '%{http_code}' --resolve '$PANEL_HOST:443:[$v6]' https://$PANEL_HOST/fa/login" >"$WORK/c1" 2>/dev/null || r1=$?
     vm client "curl -sk --max-time 20 -o /dev/null -w '%{http_code}' 'https://[$v6]:9443/install/node.sh'" >"$WORK/c2" 2>/dev/null || r2=$?
     echo "$r1" >"$WORK/r1"; echo "$r2" >"$WORK/r2"
     printf '%s\tpanel\t%s\t%s\n%s\t9443\t%s\t%s\n' "$1" "$(cat "$WORK/r1")" "$(cat "$WORK/c1")" "$1" "$(cat "$WORK/r2")" "$(cat "$WORK/c2")" | out_append ipv6.tsv
@@ -1237,26 +1258,32 @@ power_case() { # NAME VICTIM FAILOVER(0|1)
 step_power_off_panel() { power_case panel panel 0; admin_session; }
 step_power_off_primary() { admin_relogin; power_case primary node1 1; }
 
+# reboot_machine ROLE: reboot it, wait for it and for what it runs, and add its row to reboot.tsv (role, boot id before and after,
+# seconds until ssh, services up).
+reboot_machine() {
+  local r b0 b1 t0 up ok
+  r=$1
+  b0=$(vm "$r" cat /proc/sys/kernel/random/boot_id); t0=$(now)
+  vm "$r" 'sudo systemctl reboot' || true
+  sleep 20
+  wait_ssh "$r" 600 || true
+  up=$(( $(now) - t0 ))
+  b1=$(vm "$r" cat /proc/sys/kernel/random/boot_id 2>/dev/null || echo "")
+  ok=0
+  case $r in
+    # The stack comes up service by service after a boot, so it gets a bounded wait and not one look.
+    panel) sleep 60; if [ "$(panel_healthy_soon)" = 1 ]; then ok=1; else panel_dump reboot-panel; fi ;;
+    # The node has no ctrlz-node unit: its long-running units are ctrlz-agent, ctrlz-dns and ctrlz-proxy (apply.sh ENABLED_UNITS).
+    node*) sleep 30; vm "$r" 'for u in ctrlz-agent ctrlz-dns ctrlz-proxy; do systemctl is-active --quiet $u || exit 1; done' && ok=1 ;;
+    client) ok=1 ;;
+  esac
+  printf '%s\t%s\t%s\t%s\t%s\n' "$r" "$b0" "$b1" "$up" "$ok" | out_append reboot.tsv
+}
+
 step_reboot() {
-  local r b0 b1 t0 up ok end
+  local r
   : >"$OUT/reboot.tsv"
-  for r in panel node1 node2 client; do
-    b0=$(vm "$r" cat /proc/sys/kernel/random/boot_id); t0=$(now)
-    vm "$r" 'sudo systemctl reboot' || true
-    sleep 20
-    wait_ssh "$r" 600 || true
-    up=$(( $(now) - t0 ))
-    b1=$(vm "$r" cat /proc/sys/kernel/random/boot_id 2>/dev/null || echo "")
-    ok=0
-    case $r in
-      # The stack comes up service by service after a boot, so it gets a bounded wait and not one look.
-      panel) sleep 60; if [ "$(panel_healthy_soon)" = 1 ]; then ok=1; else panel_dump reboot-panel; fi ;;
-      # The node has no ctrlz-node unit: its long-running units are ctrlz-agent, ctrlz-dns and ctrlz-proxy (apply.sh ENABLED_UNITS).
-      node*) sleep 30; vm "$r" 'for u in ctrlz-agent ctrlz-dns ctrlz-proxy; do systemctl is-active --quiet $u || exit 1; done' && ok=1 ;;
-      client) ok=1 ;;
-    esac
-    printf '%s\t%s\t%s\t%s\t%s\n' "$r" "$b0" "$b1" "$up" "$ok" | out_append reboot.tsv
-  done
+  for r in panel node1 node2 client; do reboot_machine "$r"; done
   # After every reboot all five protocols must answer again. The nodes are asked before the panel's login: a dead panel fails
   # the step and must not hide what the nodes did.
   : >"$OUT/reboot-after.tsv"
@@ -1457,12 +1484,19 @@ step_soak() {
 # The run of p6-ops 11.6, in its order; internal/vmlab registers the same names. A further scenario has its own function of
 # this kind in steps-WORD.sh, and begins and ends as this one does (p6-ops 11.6.1).
 scenario_base() {
+  LAB_BASE=1
   run_step boot crit step_boot
   run_step canary-start soft step_canary_start
   run_step check-fake-os soft step_check_fake_os
   run_step install-panel crit step_install_panel
   run_step install-nodes crit step_install_nodes
+  # Read-only, and before cert-renew gives the panel a certificate of the lab: the first sign-in is against Caddy's own.
+  run_step dashboards soft step_dashboards
+  run_step fingerprint soft step_fingerprint
   run_step install-repeat soft step_install_repeat
+  # Here, and not at the end: later steps change what a repeated install of this bundle compares (the root rotation, the release
+  # file cert-renew edits), so it would repair those and not the damage it is given.
+  run_step repeat-ways soft step_repeat_ways
   run_step ipv6-fetch soft step_ipv6_fetch
   run_step l13 soft step_l13
   run_step protocols soft step_protocols
@@ -1479,6 +1513,8 @@ scenario_base() {
   run_step backup soft upgrade_backup
   run_step cert-renew soft step_cert_renew
   run_step soak soft step_soak
+  # Before admin-term: it stops a reset half way, which may or may not have changed the password this step starts from.
+  run_step admin-verbs soft step_admin_verbs
   run_step admin-term soft step_admin_term
   run_step canary-end soft step_canary_end
 }

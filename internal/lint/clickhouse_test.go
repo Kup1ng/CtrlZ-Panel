@@ -764,15 +764,43 @@ func chMiB(t *testing.T, env map[string]string, key string) int {
 }
 
 // TestClickHouseMemoryAddsUp is the sizes test of 6.3: the second numbers of the table (what each user may
-// hold at once), the caches, the server itself and the merge limit stay under the server's ceiling, in every
+// hold at once), the caches, the compiled code, the server itself and the merge limit stay under the server's ceiling, in every
 // profile, the ceiling stays under ClickHouse's own 0.9 of the container, and the numbers the Compose file
 // defaults to are the small profile's.
 //
-// Mutations: a limit of a profile raised past its column; a ceiling raised past 0.9 of MEM_CLICKHOUSE.
+// Mutations: a limit of a profile raised past its column; a ceiling raised past 0.9 of MEM_CLICKHOUSE; the bound of
+// the compiled code or the switch of the condition cache removed from ctrlz.xml, which gives back the server's default; use_uncompressed_cache
+// set to 1 in a profile of users.xml.
 func TestClickHouseMemoryAddsUp(t *testing.T) {
 	dir := filepath.Join(repoRoot(t), "deploy", "compose", "profiles")
 	small, std := readEnv(t, filepath.Join(dir, "small.env")), readEnv(t, filepath.Join(dir, "standard.env"))
 	mini := readEnv(t, filepath.Join(dir, "mini.env"))
+	// The two caches that ctrlz.xml sizes itself, the same in every profile. Without its element either has the
+	// server's default of about 100 MiB or more, which none of the sums below holds. Which other caches the server
+	// has, and that none of them is new, is held against the running server by TestReadersUnderTheLimitsOfMini.
+	server := readXML(t, "ctrlz.xml")
+	fixed := map[string]string{}
+	for _, name := range []string{"compiled_expression_cache_size", "query_condition_cache_size"} {
+		n, ok := server.child(name)
+		if !ok || n.attr("from_env") != "" {
+			t.Fatalf("ctrlz.xml does not give %s a number of its own", name)
+		}
+		fixed[name] = n.text()
+	}
+	if got := fixed["query_condition_cache_size"]; got != "0" {
+		t.Errorf("query_condition_cache_size is %q: the sum below does not count it, so it must be 0", got)
+	}
+	compiled := chMiB(t, fixed, "compiled_expression_cache_size")
+	// These caches have a size on the server and hold nothing, because no user turns them on. The sum rests on that.
+	users, err := os.ReadFile(filepath.Join(repoRoot(t), "deploy", "compose", "clickhouse", "users.xml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"use_uncompressed_cache", "use_query_cache", "min_bytes_to_use_mmap_io"} {
+		if strings.Contains(string(users), "<"+name) {
+			t.Errorf("users.xml sets %s: its cache can then fill, and the sum below does not hold it", name)
+		}
+	}
 	// "The server itself" row of 6.3: what ClickHouse needs with no query running.
 	for _, c := range []struct {
 		name       string
@@ -781,14 +809,14 @@ func TestClickHouseMemoryAddsUp(t *testing.T) {
 		wantSum    int
 		wantCaches int
 	}{
-		{"mini", mini, 150, 1058, 96},
-		{"small", small, 150, 1842, 192},
-		{"standard", std, 250, 5612, 512},
+		{"mini", mini, 150, 1066, 96},
+		{"small", small, 150, 1850, 192},
+		{"standard", std, 250, 5620, 512},
 	} {
 		e := c.env
 		users := chMiB(t, e, "CH_API_USER_MAX_MEMORY") + chMiB(t, e, "CH_QUERY_MAX_MEMORY") + chMiB(t, e, "CH_INGEST_USER_MAX_MEMORY")
 		caches := chMiB(t, e, "CH_MARK_CACHE_SIZE") + chMiB(t, e, "CH_INDEX_MARK_CACHE_SIZE") + chMiB(t, e, "CH_PRIMARY_INDEX_CACHE_SIZE")
-		sum := users + caches + c.server + chMiB(t, e, "CH_MERGES_SOFT_LIMIT")
+		sum := users + caches + compiled + c.server + chMiB(t, e, "CH_MERGES_SOFT_LIMIT")
 		if caches != c.wantCaches {
 			t.Errorf("%s: the caches are %d MiB, 3.4 says %d", c.name, caches, c.wantCaches)
 		}
@@ -801,7 +829,7 @@ func TestClickHouseMemoryAddsUp(t *testing.T) {
 		env     map[string]string
 		sum     int
 		ceiling int
-	}{{"mini", mini, 1058, 1075}, {"small", small, 1842, 1907}, {"standard", std, 5612, 5722}} {
+	}{{"mini", mini, 1066, 1075}, {"small", small, 1850, 1907}, {"standard", std, 5620, 5722}} {
 		b, err := strconv.ParseInt(c.env["CH_MAX_SERVER_MEMORY_USAGE"], 10, 64)
 		if err != nil {
 			t.Fatal(err)

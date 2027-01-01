@@ -1,10 +1,13 @@
 package vmlab
 
-import "time"
+import (
+	"slices"
+	"time"
+)
 
 // The scenario `base`: the run of p6-ops 11.5 and 11.6 (T-356 to T-358, T-362, T-363, T-365, T-366, T-373), four machines, the
 // steps of steps.sh and a soak. The checks every scenario shares are in scenario_test.go; the verdicts are in judge_test.go,
-// l13_judge_test.go and upgrade_judge_test.go.
+// l13_judge_test.go and upgrade_judge_test.go, and those of the parts beside 11.6 in baseparts_judge_test.go.
 
 // baseBudget is the four hours of 11.6, soak included.
 const baseBudget = 240 * time.Minute
@@ -21,7 +24,7 @@ func init() {
 }
 
 // baseFiles are the files the verdicts of judgeBase read. TestBaseRequiresExactlyTheFilesItsJudgeReads holds the list to them.
-var baseFiles = []requiredFile{
+var baseFiles = slices.Concat(baseParts, []requiredFile{
 	{Path: "check/os22.rc", Written: "check/$c.rc"},
 	{Path: "check/os22.out", Written: "check/$c.out"},
 	{Path: "check/os22.before", Written: "check/$c.before"},
@@ -76,7 +79,7 @@ var baseFiles = []requiredFile{
 	{Path: fileAlerts},
 	{Path: fileSoakProbes},
 	{Path: fileSoakBeat},
-}
+})
 
 // judgeBase is the judge of the steps of 11.6, in the order of its script.
 func judgeBase(l *labRun) []string {
@@ -163,5 +166,6 @@ func judgeBase(l *labRun) []string {
 		add(pp)
 		add(judgeSoak(s, max(soakMin, 60), pr, d.rows(fileSoakBeat), want))
 	}
+	add(judgeBaseParts(d, m))
 	return out
 }

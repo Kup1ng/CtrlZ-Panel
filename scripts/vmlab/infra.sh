@@ -231,6 +231,8 @@ write_meta() {
     echo "SCENARIO=$SCENARIO"
     echo "NODE_COMMIT=$(cat "$REL/NODE_COMMIT" 2>/dev/null || echo unknown)"
     echo "RELEASE=$(cat "$REL/VERSION" 2>/dev/null || echo unknown)"
+    # Which dashboard images the release holds (lab-inputs.sh, VMLAB_WEB): the judge of `base` refuses the placeholder.
+    echo "WEB=$(cat "$REL/WEB" 2>/dev/null || echo unknown)"
     echo "SOAK_MINUTES=$SOAK_MINUTES"
     echo "FAILOVER_MAX_SECONDS=90"
     echo "ZONE=$ZONE"
@@ -264,10 +266,13 @@ write_glue() {
 collect_finish() {
   capture_stop
   write_allow
-  write_glue || true # an empty or missing list allows nothing, and the judge says the file is not there
-  # The root hints of the node's package are the one table of 11.5 that is data of the machine and not of the lab.
-  vm node1 'cat /usr/share/dns/root.hints 2>/dev/null || cat /var/lib/unbound/root.hints 2>/dev/null || true' 2>/dev/null | out_put outside/root.hints || true
-  [ -s "$OUT/outside/root.hints" ] || : >"$OUT/outside/root.hints"
+  # The glue and the root hints are what a node may reach; a run with no node has neither, and its judge reads neither.
+  if [ -n "$SC_NODES" ]; then
+    write_glue || true # an empty or missing list allows nothing, and the judge says the file is not there
+    # The root hints of the node's package are the one table of 11.5 that is data of the machine and not of the lab.
+    vm node1 'cat /usr/share/dns/root.hints 2>/dev/null || cat /var/lib/unbound/root.hints 2>/dev/null || true' 2>/dev/null | out_put outside/root.hints || true
+    [ -s "$OUT/outside/root.hints" ] || : >"$OUT/outside/root.hints"
+  fi
   $SUDO chmod -R a+rX "$OUT" 2>/dev/null || true
 }
 
@@ -284,10 +289,12 @@ lab_cleanup() {
 # are removed, by name, so a directory given by mistake loses nothing else (P6O15-r1-8).
 reset_run_state() {
   local d
-  rm -rf "$WORK/state" "$WORK/jar" "$WORK/tjar" "$WORK/tjar1" "$WORK/tjar2" "$WORK/keys-pub" "$WORK/probe-stop" "$WORK/probe.stop" "$WORK/probe-failover" "$WORK/api.body" "$WORK/api.code" "$WORK/node.json" "$WORK/stepup.hdr"
+  rm -rf "$WORK/state" "$WORK/jar" "$WORK/tjar" "$WORK/tjar1" "$WORK/tjar2" "$WORK/keys-pub" "$WORK/probe-stop" "$WORK/probe.stop" "$WORK/probe-failover" "$WORK/api.body" "$WORK/api.code" "$WORK/node.json" "$WORK/stepup.hdr" "$WORK/vjar" "$WORK/hunt.patterns"
+  # private/ holds what the judge reads and no artifact may (step_dashboards); an earlier run's pages would be judged as this one's.
+  rm -rf "$WORK/private"
   mkdir -p "$WORK/state"
   # fault/ is where every further scenario writes its evidence: an earlier run's marks would be judged as this run's.
-  for d in steps outside check install listeners power soak upgrade l13 fault health adopt osupgrade; do rm -rf "${OUT:?}/$d"; done
+  for d in steps outside check install listeners power soak upgrade l13 fault health adopt osupgrade dashboards verbs standard; do rm -rf "${OUT:?}/$d"; done
   rm -f "$OUT"/*.tsv "$OUT"/*.txt "$OUT"/*.rc "$OUT"/*.env "$OUT"/console-*.log
   mkdir -p "$OUT/steps" "$OUT/outside" "$OUT/check" "$OUT/install" "$OUT/listeners" "$OUT/power" "$OUT/soak"
 }
@@ -295,13 +302,30 @@ reset_run_state() {
 # ---- the whole run ---------------------------------------------------------------------------------------------------------
 # The machines of the run and 1 GiB for the host. A host that swaps measures nothing, and every timed claim of a run would be
 # about the swap, so a run that does not fit stops before its first machine starts.
-check_host_memory() {
-  local r have want=1024
+# machines_need: the MiB the machines of the run and the host's own 1 GiB need.
+machines_need() {
+  local r want=1024
   for r in $ROLES; do want=$(( want + MEM[$r] )); done
-  have=$(awk '$1 == "MemAvailable:" { print int($2 / 1024) }' "${VMLAB_MEMINFO:-/proc/meminfo}" 2>/dev/null) || have=
-  if [ -z "$have" ] || [ "$have" -lt "$want" ]; then
-    fail "the host has ${have:-no reading of its} MiB of memory available and the machines of this scenario need $want MiB (their sum and 1 GiB): no machine was started"
+  printf '%s' "$want"
+}
+check_host_memory() { # after lab_roles, which read HOST_MIB
+  local want
+  want=$(machines_need)
+  if [ -z "$HOST_MIB" ] || [ "$HOST_MIB" -lt "$want" ]; then
+    fail "the host has ${HOST_MIB:-no reading of its} MiB of memory available and the machines of this scenario need $want MiB (their sum and 1 GiB): no machine was started"
   fi
+}
+
+# not_run HAVE NEEDED: the host cannot hold the machine of a scenario that allows this (SC_SKIP_SMALL). No machine starts and no step
+# runs: not-run.tsv names the two numbers, the judge holds them and says NOT RUN, and the row the scenario serves stays unproven.
+# Only a reading that shows a shortage comes here; a host that gives no reading is a fault of the run (check_host_memory).
+not_run() {
+  : >"$OUT/steps.tsv"
+  : >"$WORK/secrets.list"
+  chmod 600 "$WORK/secrets.list"
+  write_meta
+  printf 'reason\trunner-too-small\navailable_mib\t%s\nneeded_mib\t%s\n' "$1" "$2" | out_put not-run.tsv
+  say "NOT RUN: the host has $1 MiB of memory available and the scenario $SCENARIO needs $2 MiB (its machine and 1 GiB): no machine was started and nothing is proven"
 }
 
 # lab_main: what every scenario needs (host, keys, network, capture, machines, cleanup, collection) around the one function
@@ -312,6 +336,14 @@ lab_main() {
   lab_roles || return 1
   # Asked before a machine boots: a step file with no scenario function would otherwise be found out after the boot.
   declare -F "scenario_$SCENARIO" >/dev/null || { fail "the step file of $SCENARIO defines no scenario_$SCENARIO"; return 1; }
+  if [ "$SC_SKIP_SMALL" = 1 ] && [ -n "$HOST_MIB" ]; then
+    local need
+    need=$(machines_need)
+    if [ "$HOST_MIB" -lt "$need" ]; then
+      not_run "$HOST_MIB" "$need"
+      return 0
+    fi
+  fi
   check_host_memory || return 1
   : >"$OUT/steps.tsv"
   : >"$WORK/secrets.list"

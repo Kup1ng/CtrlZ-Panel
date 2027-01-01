@@ -3,10 +3,12 @@ package vmlab
 import (
 	"fmt"
 	"io/fs"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -43,14 +45,31 @@ type scenario struct {
 	Free   bool     // the nodes are enrolled with a FREE_IP (SC 5.2b)
 	// OldPanel: the run installs the hand-made panel and converts it (scenario `adopt`), not the release of this tree.
 	OldPanel bool
-	Files    []requiredFile
-	Cases    []evidenceCase // the clause table of the fault cases (evidence_test.go)
-	Judge    func(l *labRun) []string
+	// PanelOnly: the run has no node and no client (scenario `standard`). The panel sends the canaries, and there are no nodes,
+	// so no root hints and no glue.
+	PanelOnly bool
+	// SkipBelowMiB is what a host must have available for the machine of the run, and 0 for a scenario that may not skip. A run
+	// on a smaller host writes not-run.tsv and no step; it is judged as NOT RUN and proves nothing (notRunWord).
+	SkipBelowMiB int
+	Files        []requiredFile
+	Cases        []evidenceCase // the clause table of the fault cases (evidence_test.go)
+	Judge        func(l *labRun) []string
 }
 
 // roles are the machines of a run of the scenario.
 func (s scenario) roles() []string {
+	if s.PanelOnly {
+		return []string{rolePanel}
+	}
 	return append(append([]string{rolePanel}, s.Nodes...), roleClient)
+}
+
+// canaryRole is the machine that sends the canaries of the run.
+func (s scenario) canaryRole() string {
+	if s.PanelOnly {
+		return rolePanel
+	}
+	return roleClient
 }
 
 // files are all the files a run of the scenario must have: those of every run, the scenario's own and its evidence.
@@ -60,8 +79,9 @@ func (s scenario) files() []requiredFile {
 		{Path: fileSteps},
 		{Path: fileDrops},
 		{Path: fileAllow},
-		{Path: fileRootHints},
-		{Path: fileGlue},
+	}
+	if !s.PanelOnly {
+		out = append(out, requiredFile{Path: fileRootHints}, requiredFile{Path: fileGlue})
 	}
 	out = append(out, s.Files...)
 	return append(out, evidenceFiles(s.Cases)...)
@@ -129,6 +149,9 @@ func judgeRun(d *labDir, s scenario, secrets []string) []string {
 	var out []string
 	add := func(p []string) { out = append(out, p...) }
 
+	if _, skipped := notRunWord(d.root, s); skipped {
+		return judgeNotRun(d, s)
+	}
 	m, mp := parseMeta(d.read(fileMeta))
 	add(mp)
 	add(judgeScenarioMeta(m, s))
@@ -144,16 +167,20 @@ func judgeRun(d *labDir, s scenario, secrets []string) []string {
 	add(dp)
 	allow, ap := parseAllow(d.read(fileAllow))
 	add(ap)
-	roots, hp := parseRootHints(d.read(fileRootHints))
-	add(hp)
-	glue, gp := parseGlue(d.read(fileGlue))
-	add(gp)
+	var roots, glue []netip.Addr
+	if !s.PanelOnly {
+		var hp, gp []string
+		roots, hp = parseRootHints(d.read(fileRootHints))
+		add(hp)
+		glue, gp = parseGlue(d.read(fileGlue))
+		add(gp)
+	}
 	if b, ok := stepByName(steps, "boot"); ok {
 		if last := lastEnd(steps); last > 0 {
-			add(judgeNoEgress(recs, roles, allow, roots, glue, float64(b.End), float64(last)))
+			add(judgeNoEgress(recs, roles, allow, roots, glue, float64(b.End), float64(last), s.canaryRole()))
 		}
 	}
-	add(judgeCanaries(recs, steps, roles))
+	add(judgeCanaries(recs, steps, roles, s.canaryRole()))
 
 	if len(s.Cases) > 0 {
 		add(judgeEvidence(d.read, s.Cases))
@@ -180,6 +207,64 @@ func judgeRun(d *labDir, s scenario, secrets []string) []string {
 	// A file the script did not write is a finding of its own. These lines were collected by read and never returned, so a verdict
 	// that accepts an empty file (the alerts, say) passed a lab whose file was missing.
 	add(d.p)
+	return out
+}
+
+// fileNotRun is what the script writes instead of a run on a host too small for the machine (infra.sh, not_run).
+const fileNotRun = "not-run.tsv"
+
+// notRunWord says whether a log directory is that of a run which did not start, and the reason in words for the test log. Only a
+// scenario that may skip has one; any other is judged as a run, and misses everything.
+func notRunWord(dir string, s scenario) (string, bool) {
+	if s.SkipBelowMiB == 0 {
+		return "", false
+	}
+	b, err := os.ReadFile(filepath.Join(dir, fileNotRun))
+	if err != nil {
+		return "", false
+	}
+	v := map[string]string{}
+	for _, r := range tsvRows(string(b)) {
+		if len(r) == 2 {
+			v[r[0]] = r[1]
+		}
+	}
+	return fmt.Sprintf("the scenario %s did not run: %s, %s MiB available and %s MiB needed; nothing of it is proven",
+		s.Word, v["reason"], v["available_mib"], v["needed_mib"]), true
+}
+
+// judgeNotRun holds a run that did not start to its reason: it is of this scenario, the two numbers show a shortage of exactly
+// the memory the scenario needs, and no step ran. Anything else beside that is a run that failed and hid it.
+func judgeNotRun(d *labDir, s scenario) []string {
+	m, p := parseMeta(d.read(fileMeta))
+	var out problems
+	out = append(out, p...)
+	out = append(out, judgeScenarioMeta(m, s)...)
+	v := map[string]string{}
+	for _, r := range d.rows(fileNotRun) {
+		if len(r) != 2 || v[r[0]] != "" {
+			out.add("not-run", "a row is not a name and a value, or is given twice: %q", r)
+			continue
+		}
+		v[r[0]] = r[1]
+	}
+	if v["reason"] != "runner-too-small" {
+		out.add("not-run", "the reason is %q, and the only one there is is runner-too-small", v["reason"])
+	}
+	have, e1 := strconv.Atoi(v["available_mib"])
+	need, e2 := strconv.Atoi(v["needed_mib"])
+	switch {
+	case e1 != nil || e2 != nil:
+		out.add("not-run", "the memory is not two numbers: %q available, %q needed", v["available_mib"], v["needed_mib"])
+	case need != s.SkipBelowMiB:
+		out.add("not-run", "the script needed %d MiB and the scenario %s needs %d", need, s.Word, s.SkipBelowMiB)
+	case have >= need:
+		out.add("not-run", "the host had %d MiB available, which holds the %d the scenario needs: nothing kept it from running", have, need)
+	}
+	if steps := d.read(fileSteps); strings.TrimSpace(steps) != "" {
+		out.add("not-run", "a step ran in a run that says it did not start")
+	}
+	out = append(out, d.p...)
 	return out
 }
 

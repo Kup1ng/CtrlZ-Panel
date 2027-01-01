@@ -97,6 +97,7 @@ type sleepExemption struct {
 // worker writes after its drain). The nine entries of the first form of this list that were kept as OWED
 // are converted, and there is no third kind.
 var testSleepExempt = map[string]sleepExemption{
+	"internal/hub/hubingest/read_mini_memory_test.go:watchMiniMemory":                                                        {1, "CLOCK: a meter reads the server's memory on a fixed period until the test ends; no assertion waits for it"},
 	"internal/vmlab/faulttool/hostname_test.go:cutDoH":                                                                       {3, "SCENARIO: the server lets a question stand for a fixed time and then closes the connection under it; the client must report that close, a positive claim a slow machine cannot satisfy by accident"},
 	"internal/vmlab/faulttool/hostname_test.go:cutDoQ":                                                                       {2, "SCENARIO: as cutDoH, for a QUIC connection that ends and for a stream the server resets"},
 	"internal/ratelimit/valkey_test.go:TestValkeyColdDialOfABlackholeDoesNotStallInSeries":                                   {1, "SCENARIO: the sleep is the dial that hangs for a fixed time, and the test measures the callers against it"},

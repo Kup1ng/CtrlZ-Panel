@@ -587,8 +587,15 @@ var allowedEnvironmentAssignments = map[string]map[string]string{
 		`help=$($SUDO ctr -n vmadopt images export --help 2>&1) || help=`:                                                    "the word export is a subcommand of ctr, not the shell's",
 	},
 	"scripts/vmlab/lib.sh": {`while IFS= read -r v; do`: "the field separator of one read, over the lab's own values; it sets no environment of a later command"},
+	"scripts/vmlab/basesteps.sh": {
+		`VMLAB_CONTROL=$c sh -c 'sleep 3; :' ctrlz-vmlab-control "$c"`: "the positive control of the search for passwords: a random marker of the run, never a credential, in the environment of one short shell that the search must find",
+	},
 	"scripts/vmlab/steps-osupgrade.sh": {
 		`DEBIAN_FRONTEND=noninteractive dpkg --force-confold --configure -a </dev/null >&2 || true`: "tells dpkg not to ask a question while a lab machine is mended; a switch and no credential",
+	},
+	"scripts/vmlab/steps-standard.sh": {
+		`while IFS= read -r v; do`: "the field separator of one read, over the values that go on the judge's list; it sets no environment of a later command",
+		"elif [ \"$(LC_ALL=C tr -d '[:print:][:space:]' <\"$f\" | wc -c)\" -eq 0 ]; then": "the locale of one tr, which counts the bytes of a raw key",
 	},
 	"scripts/vmlab/steps-secrecy.sh": {
 		`while IFS=$'\t' read -r _t client proto _s question outcome answer _f; do`:                                      "the field separator of one read, over the rows of the lab's clients",

@@ -1343,3 +1343,126 @@ func TestSourcesNameDockerPackagesAsTheArchiveDoes(t *testing.T) {
 		}
 	}
 }
+
+// A run that asks for the real dashboards without having them stops before anything is downloaded, and the record of an earlier
+// build's web images does not stay. lab-inputs builds neither of them.
+//
+// Mutation: the check of the images after the downloads, one image asked for and not the other, a word that is neither taken as
+// the placeholder, or WEB kept.
+func TestLabInputsAsksForTheDashboardsBeforeAnything(t *testing.T) {
+	tmp := t.TempDir()
+	fake := filepath.ToSlash(filepath.Join(tmp, "ctrlz-release"))
+	writeExec(t, fake, sourcesFake)
+	af := filepath.ToSlash(filepath.Join(tmp, "announced.tsv"))
+	var rows strings.Builder
+	for _, n := range []string{"cloud-image", "apt-image", "apt-debs", "server-manifest", "root-zone"} {
+		rows.WriteString(n + "\twhat\tsource\t1 MB\t2026-12-01\n")
+	}
+	if err := os.WriteFile(af, []byte(rows.String()), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	node := filepath.ToSlash(filepath.Join(tmp, "node"))
+	writeExec(t, node+"/packaging/install/node.sh", "#!/bin/sh\n")
+	runBash(t, `set -Eeuo pipefail
+git init -q "$NODE"
+git -C "$NODE" add -A
+git -C "$NODE" -c user.email=lab@example.invalid -c user.name=lab -c commit.gpgsign=false commit -qm one
+`, "NODE="+node)
+	bin := filepath.ToSlash(filepath.Join(tmp, "bin"))
+	// Only the images of FAKE_HAVE are on the fake machine.
+	writeExec(t, bin+"/docker", "#!/bin/sh\necho \"$*\" >>\"$FAKE_ASKED\"\ncase \" $FAKE_HAVE \" in *\" $3 \"*) exit 0 ;; esac\nexit 1\n")
+	rel := filepath.ToSlash(filepath.Join(tmp, "rel"))
+	needs := "VMLAB_WEB=real needs ctrlz/web-panel:lab and ctrlz/web-admin:lab on this machine (scripts/vmlab/web-images.sh)"
+	for name, tc := range map[string]struct {
+		web, tag, have, want string
+		asked                []string
+	}{
+		"no tag":         {"real", "", "", "VMLAB_WEB=real needs VMLAB_WEB_TAG", nil},
+		"a tag of two":   {"real", "a b", "", "VMLAB_WEB=real needs VMLAB_WEB_TAG", nil},
+		"no panel image": {"real", "lab", "ctrlz/web-admin:lab", needs, []string{"image inspect ctrlz/web-panel:lab"}},
+		"no admin image": {"real", "lab", "ctrlz/web-panel:lab", needs, []string{"image inspect ctrlz/web-panel:lab", "image inspect ctrlz/web-admin:lab"}},
+		"a wrong word":   {"Real", "lab", "", "not placeholder or real", nil},
+	} {
+		asked := filepath.ToSlash(filepath.Join(tmp, "asked "+name))
+		writeExec(t, rel+"/WEB", "real\n")
+		r := runBashFile(t, []string{"RELEASE_ANNOUNCED=" + af, "VMLAB_RELEASE_BIN=" + fake, "FAKE_SOURCES=xray\tfile\tannounced\tpinned",
+			"VMLAB_WEB=" + tc.web, "VMLAB_WEB_TAG=" + tc.tag, "FAKE_ASKED=" + asked, "FAKE_HAVE=" + tc.have, "PATH=" + bin + string(os.PathListSeparator) + os.Getenv("PATH")},
+			repoPath(t, "scripts", "vmlab", "lab-inputs.sh"), "build", "--out", rel, "--node-repo", node)
+		if r.code == 0 || !strings.Contains(r.stderr, tc.want) {
+			t.Errorf("%s: exit %d, stderr %q, want %q", name, r.code, r.stderr, tc.want)
+		}
+		if _, err := os.Stat(rel + "/WEB"); err == nil {
+			t.Errorf("%s: the web record of an earlier build stayed", name)
+		}
+		if strings.Contains(r.stderr, "Node tools from") {
+			t.Errorf("%s: the build started before the dashboards were asked for", name)
+		}
+		b, _ := os.ReadFile(asked)
+		var got []string
+		for _, l := range strings.Split(strings.TrimSpace(string(b)), "\n") {
+			if l != "" {
+				got = append(got, l)
+			}
+		}
+		if !slices.Equal(got, tc.asked) {
+			t.Errorf("%s: docker was asked %q, want %q", name, got, tc.asked)
+		}
+	}
+	// With both images the release takes them as they are, under its own version.
+	text := readScript(t, "lab-inputs.sh")
+	if !strings.Contains(text, `for app in panel admin; do docker tag "ctrlz/web-$app:$VMLAB_WEB_TAG" "ctrlz/web-$app:$version"; done`) {
+		t.Error("lab-inputs.sh does not give the two images the release's version")
+	}
+}
+
+// web-images.sh builds the two dashboards from the packages that are installed already: no secret mount, no save, and no app
+// is built on a deps image that failed.
+//
+// Mutation: a --secret or a docker save in the script, DEPS_STAGE or CTRLZ_VERSION dropped, or set -e dropped.
+func TestWebImagesBuildsFromTheInstalledPackages(t *testing.T) {
+	tmp := t.TempDir()
+	bin := filepath.ToSlash(filepath.Join(tmp, "bin"))
+	writeExec(t, bin+"/docker", "#!/bin/sh\necho \"$*\" >>\"$FAKE_ASKED\"\ncase \"$*\" in *\"$FAKE_FAIL\"*) exit 1 ;; esac\n")
+	script := repoPath(t, "scripts", "vmlab", "web-images.sh")
+	run := func(name, fail string, args ...string) (bashRun, []string) {
+		asked := filepath.ToSlash(filepath.Join(tmp, name))
+		r := runBashFile(t, []string{"FAKE_ASKED=" + asked, "FAKE_FAIL=" + fail, "PATH=" + bin + string(os.PathListSeparator) + os.Getenv("PATH")}, script, args...)
+		b, _ := os.ReadFile(asked)
+		return r, strings.Split(strings.TrimSuffix(string(b), "\n"), "\n")
+	}
+	app := func(a string) string {
+		return "build -f deploy/docker/web.Dockerfile --build-arg APP=" + a + " --build-arg CTRLZ_VERSION=lab --build-arg DEPS_STAGE=ctrlz/web-deps:ci -t ctrlz/web-" + a + ":lab ."
+	}
+	want := []string{"build -f deploy/docker/web-deps.Dockerfile -t ctrlz/web-deps:ci .", "image inspect ctrlz/web-deps:ci", app("panel"), app("admin")}
+	if r, got := run("good", "never-asked", "lab"); r.code != 0 || !slices.Equal(got, want) {
+		t.Errorf("exit %d, docker was asked %q, want %q", r.code, got, want)
+	}
+	if r, got := run("failed", "web-deps.Dockerfile", "lab"); r.code == 0 || len(got) != 1 {
+		t.Errorf("a failed deps build: exit %d, docker was asked %q", r.code, got)
+	}
+	for name, args := range map[string][]string{"none": {}, "two words": {"a b"}, "an option": {"--load;x"}} {
+		if r, got := run(name, "never-asked", args...); r.code != 2 || !strings.Contains(r.stderr, "web-images: usage: web-images.sh TAG") || got[0] != "" {
+			t.Errorf("%s: exit %d, stderr %q, docker was asked %q", name, r.code, r.stderr, got)
+		}
+	}
+}
+
+// No script of the lab names the HeroUI install credential: the lab's job never holds it, and the one job that does builds
+// the images before it calls web-images.sh.
+//
+// Mutation: a script under scripts/vmlab that reads or passes the variable again.
+func TestNoScriptOfTheLabNamesTheInstallCredential(t *testing.T) {
+	files, err := filepath.Glob(filepath.Join("..", "..", "scripts", "vmlab", "*"))
+	if err != nil || len(files) < 10 {
+		t.Fatalf("scripts/vmlab holds %d files (%v)", len(files), err)
+	}
+	for _, f := range files {
+		b, err := os.ReadFile(f)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(string(b), "HEROUI_AUTH_TOKEN") {
+			t.Errorf("%s names HEROUI_AUTH_TOKEN", filepath.Base(f))
+		}
+	}
+}

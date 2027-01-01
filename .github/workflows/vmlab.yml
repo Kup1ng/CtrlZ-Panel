@@ -12,9 +12,21 @@
 # As with timing.yml, a workflow_dispatch workflow is known to GitHub only once its file is on the default branch, so main must
 # hold this overlay before a ci/<label> branch can be asked.
 #
-# The same rules as ci.yml: a read-only token, no credential (the image and its hash are public data), pinned actions, no
-# expression in a script. The upload is the log directory of the run and nothing else: .github/ci/vmlab.sh keeps everything that
-# holds a credential outside it and empties it if one leaked, and check-tree.mjs holds the upload step to this exact shape.
+# The same rules as ci.yml: a read-only token, pinned actions, no expression in a script, and no credential but one: the HeroUI
+# install token, in the job web-images only, as the web jobs of ci.yml hold it (.github/ci/web.sh).
+#
+# THE REAL DASHBOARDS (scenarios base and standard; p6-ops 11.6, p1-frontend 16.3). Their images hold compiled HeroUI Pro code,
+# which must not be where others can read it, and the lab runs the tree's code as root, which must not run beside the install
+# token. So two jobs, and a hand-over between them that only they can open (.github/ci/labweb.sh says it in full):
+#   vmlab       proves it was not handed the token, makes a key for this one run, uploads the public half, waits for the sealed
+#               images, decrypts them and destroys the key. Only then does its first line of tree code run.
+#   web-images  locked as a webstack job is: the HeroUI step, the two images built as the web user, encrypted to that key.
+# What is public for a day is the ciphertext of our own two images, and its one private key was destroyed minutes after it was
+# made, on a machine that is thrown away. A re-run of a run with real images is refused: start a new one. As built; not yet run.
+#
+# The uploads are these and no other, and check-tree.mjs holds each to its job, its shape and its condition: the public key, the
+# sealed images, and the log directory of the run, which .github/ci/vmlab.sh keeps free of credentials and of the web build and
+# empties if one leaked.
 #
 # One run is one scenario of the lab, and the branch names it: gh workflow run vmlab.yml --ref ci/vmlab-<word>-<label>, with the
 # words of .github/ci/vmlab.sh (base, standard, faults, failover, failback, secrecy, adopt, nodesfirst, upgrade, osupgrade, firstcat, blockpage, kitback); any other branch runs base. standard is
@@ -36,18 +48,97 @@ env:
   GOTOOLCHAIN: local
 
 jobs:
+  # Does this run carry the real dashboards? One rule, in vmlab.sh: the scenario asks for them and the tree knows the hand-over.
+  word:
+    name: word
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      real: ${{ steps.word.outputs.real }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Which images this scenario carries
+        id: word
+        run: sh .github/ci/vmlab.sh word
+
+  # The two dashboard images, sealed to the key of the job vmlab. Its steps up to the HeroUI one are those of a webstack job of
+  # ci.yml; the rule of check-tree.mjs holds the whole job, what follows the HeroUI step included. One HeroUI download.
+  # The minutes: labweb.sh lays out how the bounds of the two jobs nest.
+  web-images:
+    name: web-images
+    needs: word
+    if: ${{ needs.word.outputs.real == '1' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 75
+    # actions: read is for the list of this run's artifacts and jobs, and the download of the public key.
+    permissions:
+      actions: read
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: No root for the rest of the job, after what a rootless Docker needs
+        run: sh .github/ci/web.sh lock-stack
+      - name: Node and pnpm at the pinned versions
+        run: sh .github/ci/web.sh toolchain
+      - name: Install with every script off
+        run: sh .github/ci/web.sh deps
+      - name: HeroUI Pro download, the one step with the install token
+        env:
+          HEROUI_AUTH_TOKEN: ${{ secrets.HEROUI_AUTH_TOKEN }}
+        run: sh .github/ci/web.sh heroui
+      - name: The two dashboard images, as the web user
+        run: sh .github/ci/web.sh lab-images
+      - name: Seal the images to the lab job's key
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: sh .github/ci/labweb.sh seal
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: vmlab-web-sealed
+          path: vmlab-web-sealed
+          if-no-files-found: ignore
+          retention-days: 1
+          compression-level: 0
+
   vmlab:
     name: vmlab
     runs-on: ubuntu-24.04
     # The soak is 60 minutes; the inputs of the lab release (two releases' images and the bundles), the image fetch (about 580
     # MiB), the installs, the steps of 11.6 and the reboot checks take the rest. internal/vmlab holds the steps to 240
-    # minutes; 350 leaves what GitHub allows (360) less ten minutes for what runs before and after them. Nothing has been timed on a
-    # runner yet, so the first run is also the measurement.
+    # minutes; 350 leaves what GitHub allows (360) less ten minutes for what runs before and after them. With the real images the
+    # wait for them comes first, at most 90 minutes of these (labweb.sh). Nothing has been timed on a runner yet, so the first
+    # run is also the measurement.
     timeout-minutes: 350
+    # actions: read as in web-images.
+    permissions:
+      actions: read
+      contents: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      # These three come before every step that runs the tree's code, and run overlay code only: the key exists, and the
+      # run's token is used, only while nothing of the tree has run on this machine.
+      - name: A key for this run's dashboard images
+        id: key
+        run: sh .github/ci/labweb.sh key
+      # Also with no_key: the file is then the marker that no key comes, and web-images ends without waiting for one.
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: steps.key.outputs.real == '1' || steps.key.outputs.no_key == '1'
+        with:
+          name: vmlab-web-key
+          path: vmlab-web-key
+          if-no-files-found: error
+          retention-days: 1
+      - name: The sealed dashboard images, opened, and the key destroyed
+        if: steps.key.outputs.real == '1'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: sh .github/ci/labweb.sh fetch
       # No build or module cache, as in the timing job: the judge is the one place the no-egress claim is proven, and an entry
       # saved by a job that ran the tree's tests must not decide what it is compiled from.
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
@@ -80,14 +171,16 @@ jobs:
       - name: Judge the logs
         if: always() && steps.probe.outputs.kvm == 'yes'
         run: sh .github/ci/vmlab.sh judge
+      # Always, and not only after a lab that ran: the probe is the tree's code, on a machine that may already hold the two
+      # dashboards, and what it wrote into the log directory must be judged whatever it answered.
       - name: No credential value in the logs
         id: sweep
-        if: always() && steps.probe.outputs.kvm == 'yes'
+        if: always()
         run: sh .github/ci/vmlab.sh sweep
-      # Only after a sweep that ended green (or on a runner with no KVM, where the lab never ran and nothing was written): a sweep that
-      # found a value and could not empty the directory, or was cancelled, must not be followed by an upload of what it left (CIJ2-S5).
+      # Only after a sweep that ended green: a sweep that found a value and could not empty the directory, or was cancelled, must
+      # not be followed by an upload of what it left (CIJ2-S5).
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: always() && (steps.probe.outputs.kvm != 'yes' || steps.sweep.outcome == 'success')
+        if: always() && steps.sweep.outcome == 'success'
         with:
           name: vmlab-logs
           path: vmlab-logs

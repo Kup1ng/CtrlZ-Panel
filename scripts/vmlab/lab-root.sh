@@ -6,7 +6,7 @@
 # One definition for both places it runs. step_install_panel runs it on the client machine, which stands for the owner's
 # offline machine: no Docker, no deploy/compose/.env and no network, and no --i-understand-online, so a program that took
 # that machine for a panel server would stop the run. lab-release.sh runs it on the runner for a caller that made no root
-# elsewhere (the scenario adopt); the runner has a Docker socket, so it passes the option.
+# elsewhere (the scenarios adopt and standard); the runner has a Docker socket, so it passes the option.
 #
 # usage: lab-root.sh TOOL HOST_PUBS_DIR OUT_DIR [--i-understand-online]
 # TOOL is ctrlz-root; HOST_PUBS_DIR holds policy_key_pub and catalog_key_pub of `ctrlz-host keys`.

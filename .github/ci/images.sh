@@ -26,7 +26,8 @@
 #     that row with no digest) is the bytes that were reviewed, so the judge is the bytes and not the row; or
 #   - it is the Panel's own image, built from the Dockerfile of the tree (ctrlz/panel:dev has no registry
 #     digest), the one exemption of the lint, or one of the three images that step 10 of ci-web.sh builds from the tree
-#     (ctrlz/web-deps:ci, ctrlz/web-panel:e2e, ctrlz/web-admin:e2e; the webstack jobs); or
+#     (ctrlz/web-deps:ci, ctrlz/web-panel:e2e, ctrlz/web-admin:e2e; the webstack jobs), or one of the two dashboards of the
+#     VM lab that the job web-images of vmlab.yml builds from the tree (ctrlz/web-panel:lab, ctrlz/web-admin:lab); or
 #   - it is a layer left by a build: no name and no digest, so nothing was pulled for it.
 # Anything else is named by repository and tag and fails the step. The digests are read from the tree, not typed
 # here, so a bump of a pin in the Compose file needs no edit of this script.
@@ -90,7 +91,7 @@ after)
     # Built here: the images of the tree, and the layers a build leaves, none of which was pulled.
     if [ "$digest" = '<none>' ]; then
       case "$repo:$tag" in
-        ctrlz/panel:dev|ctrlz/web-deps:ci|ctrlz/web-panel:e2e|ctrlz/web-admin:e2e|'<none>:<none>') continue ;;
+        ctrlz/panel:dev|ctrlz/web-deps:ci|ctrlz/web-panel:e2e|ctrlz/web-admin:e2e|ctrlz/web-panel:lab|ctrlz/web-admin:lab|'<none>:<none>') continue ;;
       esac
     fi
     echo "images: $repo:$tag ($digest, image $(printf '%.19s' "$id")) appeared during the job and is not an image that the tree pins by digest" >&2

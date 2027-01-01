@@ -55,6 +55,13 @@ func withTmpfs(path, size string) labOption {
 	return func(s *labSetup) { s.flags = append(s.flags, "--tmpfs", path+":rw,size="+size) }
 }
 
+// withMemory gives the container the memory limit of a profile, with no swap on top. ClickHouse reads it when it starts: under
+// 4 GiB it gives freed pages back to the kernel at once, and a container without a limit shows it the host's memory, where it keeps
+// them for 5 s and counts them as resident. That is another server than the product's, even with the product's numbers.
+func withMemory(limit string) labOption {
+	return func(s *labSetup) { s.flags = append(s.flags, "--memory", limit, "--memory-swap", limit) }
+}
+
 // withSchemaUpTo leaves the server as a migration that failed after that version leaves it.
 func withSchemaUpTo(version int64) labOption { return func(s *labSetup) { s.upTo = version } }
 

@@ -17,6 +17,15 @@ BRIDGE=vmlab0
 # assigned here, without a default from the environment, so nothing outside the scenario decides what machines it has.
 SC_NODES="node1 node2"
 SC_FREE=0
+# A run with no node (SC_NODES="") has the panel alone, and its step file also says which memory profile the panel is installed
+# with and how large its machine must be: lab_roles takes what the host can give between the two numbers.
+SC_PROFILE=
+SC_PANEL_MIN_MIB=0
+SC_PANEL_MAX_MIB=0
+# SC_SKIP_SMALL=1: a host too small for the machine ends the run with the word NOT RUN (infra.sh, not_run) and not as a failure.
+SC_SKIP_SMALL=0
+# The machine the two canaries are sent from (steps.sh): the client, and the panel in a run that has none.
+CANARY_ROLE=client
 ROLES="panel node1 node2 client"
 declare -gA IP4=([panel]=10.77.0.10 [node1]=10.77.0.11 [node2]=10.77.0.12 [node3]=10.77.0.13 [client]=10.77.0.20)
 declare -gA IP6=([panel]=fd77:7a62:1::10 [node1]=fd77:7a62:1::11 [node2]=fd77:7a62:1::12 [node3]=fd77:7a62:1::13 [client]=fd77:7a62:1::20)
@@ -84,14 +93,39 @@ out_redact() {
   sed -E 's#(://[^/@:[:space:]]*):[^/@[:space:]]*@#\1:***@#g' | { grep -vF -f "$WORK/secrets.list" || true; }
 }
 
-# lab_roles: the machines of this run. The judge of a scenario registers the same node list, so only these two exist. With a third
+# host_available_mib: MemAvailable of the lab's host in MiB, or nothing when it cannot be read.
+host_available_mib() {
+  awk '$1 == "MemAvailable:" { print int($2 / 1024) }' "${VMLAB_MEMINFO:-/proc/meminfo}" 2>/dev/null || true
+}
+# HOST_MIB is the one reading that the start of a run decides from. lab_roles takes it, and the size of a panel-only machine,
+# NOT RUN and the memory check of infra.sh all hold that number: MemAvailable moves by itself, so a second reading a MiB lower
+# would refuse the machine that the first one sized.
+HOST_MIB=
+
+# panel_only_roles: the one machine of a run with no node and no client. Its memory is what the host can give beside its own 1 GiB,
+# never over SC_PANEL_MAX_MIB and never under SC_PANEL_MIN_MIB: below that the guest's MemTotal would not reach the edge of its
+# profile (the kernel keeps a few hundred MiB of what qemu is given), so the run does not shrink the machine and the memory check
+# of infra.sh stops it.
+panel_only_roles() {
+  local want=$SC_PANEL_MIN_MIB
+  ROLES="panel"
+  PANEL_PROFILE=$SC_PROFILE
+  CANARY_ROLE=panel
+  if [ -n "$HOST_MIB" ] && [ "$(( HOST_MIB - 1024 ))" -gt "$want" ]; then want=$(( HOST_MIB - 1024 )); fi
+  [ "$want" -le "$SC_PANEL_MAX_MIB" ] || want=$SC_PANEL_MAX_MIB
+  MEM[panel]=$want
+}
+
+# lab_roles: the machines of this run. The judge of a scenario registers the same node list, so only these exist. With a third
 # node the panel is a machine of 6 GiB on the profile mini, as the owner's is: a runner has about 14,200 MiB to give, and
 # a panel of 8 GiB beside three nodes, the client and the host's own 1 GiB asks for 14,848.
 lab_roles() {
+  HOST_MIB=$(host_available_mib)
   case $SC_NODES in
     "node1 node2") ROLES="panel $SC_NODES client" ;;
     "node1 node2 node3") ROLES="panel $SC_NODES client"; MEM[panel]=6144; PANEL_PROFILE=mini ;;
-    *) fail "SC_NODES of the scenario is '$SC_NODES', not 'node1 node2' or 'node1 node2 node3'" ;;
+    "") panel_only_roles ;;
+    *) fail "SC_NODES of the scenario is '$SC_NODES', not empty, 'node1 node2' or 'node1 node2 node3'" ;;
   esac
 }
 

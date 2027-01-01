@@ -115,6 +115,9 @@ func isCanary(d dropRec) bool { return d.Dst == canaryDst4 || d.Dst == canaryDst
 // client's packet to a canary address is exempt: the same destination from the panel or a node is a packet outside the table
 // (P6O15-r1-5).
 //
+// canary is the machine that sends the canaries: the client, or the panel of a run with no client, whose exemption is then the
+// two canary ports alone, so that nothing else of the panel is excused by its destination.
+//
 // The table, as code: the panel with all sources cut may send nothing to any address that is not a lab machine; the client
 // likewise; a node may send TCP or UDP 53 to a root hint (the live-root test, T-357) and to a glue address of the root zone it
 // was given (its own recursion, which asks the servers of the TLDs after the root), and may reach the addresses its
@@ -122,13 +125,17 @@ func isCanary(d dropRec) bool { return d.Dst == canaryDst4 || d.Dst == canaryDst
 //
 // Of the packets of one machine to one protocol and port, the first egressShown are written out and then their count: a run
 // with thousands of one kind must not bury the few of another.
-func judgeNoEgress(recs []dropRec, roles map[netip.Addr]string, allow []egressRule, roots, glue []netip.Addr, from, to float64) []string {
+func judgeNoEgress(recs []dropRec, roles map[netip.Addr]string, allow []egressRule, roots, glue []netip.Addr, from, to float64, canary string) []string {
 	var p problems
 	rootSet := map[netip.Addr]bool{}
 	for _, a := range roots {
 		rootSet[a] = true
 	}
-	if n := countV4(roots); n < 13 {
+	hasNode := false
+	for _, r := range roles {
+		hasNode = hasNode || isNodeRole(r)
+	}
+	if n := countV4(roots); hasNode && n < 13 {
 		p.add("egress", "the root hints hold %d IPv4 addresses, a real file holds 13: the table would allow too little to mean anything", n)
 	}
 	glueSet := map[netip.Addr]bool{}
@@ -137,7 +144,8 @@ func judgeNoEgress(recs []dropRec, roles map[netip.Addr]string, allow []egressRu
 	}
 	found := map[string]int{}
 	for _, d := range recs {
-		if d.At < from || d.At > to || (isCanary(d) && roles[d.Src] == roleClient) {
+		exempt := isCanary(d) && roles[d.Src] == canary && (canary == roleClient || d.Proto == "udp" && (d.Port == 9 || d.Port == 10))
+		if d.At < from || d.At > to || exempt {
 			continue
 		}
 		role, ok := roles[d.Src]
@@ -193,7 +201,7 @@ func countV4(as []netip.Addr) int {
 
 // judgeCanaries requires one canary from the client inside each canary step. Without it a silent log proves nothing: the
 // capture, the nft rule and the journal reader may all have stopped.
-func judgeCanaries(recs []dropRec, steps []stepRow, roles map[netip.Addr]string) []string {
+func judgeCanaries(recs []dropRec, steps []stepRow, roles map[netip.Addr]string, canary string) []string {
 	var p problems
 	for _, name := range []string{"canary-start", "canary-end"} {
 		s, ok := stepByName(steps, name)
@@ -203,12 +211,12 @@ func judgeCanaries(recs []dropRec, steps []stepRow, roles map[netip.Addr]string)
 		}
 		found := false
 		for _, d := range recs {
-			if isCanary(d) && roles[d.Src] == roleClient && d.At >= float64(s.Start-1) && d.At <= float64(s.End+30) {
+			if isCanary(d) && roles[d.Src] == canary && d.At >= float64(s.Start-1) && d.At <= float64(s.End+30) {
 				found = true
 			}
 		}
 		if !found {
-			p.add("canary", "the packet the client sent to a documentation address in %s never reached the log of the outside link: the log cannot be trusted to be empty", name)
+			p.add("canary", "the packet the %s sent to a documentation address in %s never reached the log of the outside link: the log cannot be trusted to be empty", canary, name)
 		}
 	}
 	return p
@@ -1103,7 +1111,10 @@ func judgeAvailability(verdict string, pr []probe, off, on, grace, maxGap, back 
 }
 
 // judgeReboot reads reboot.tsv rows (vm, boot id before, boot id after, seconds until ssh, services ok 0|1).
-func judgeReboot(rows [][]string) []string {
+func judgeReboot(rows [][]string) []string { return judgeRebootOf(rows, allRoles) }
+
+// judgeRebootOf is judgeReboot for the machines the run has.
+func judgeRebootOf(rows [][]string, want []string) []string {
 	var p problems
 	seen := map[string]bool{}
 	for _, r := range rows {
@@ -1122,7 +1133,7 @@ func judgeReboot(rows [][]string) []string {
 			p.add("reboot", "%s: its services were not up after the reboot", r[0])
 		}
 	}
-	for _, v := range allRoles {
+	for _, v := range want {
 		if !seen[v] {
 			p.add("reboot", "%s was not rebooted", v)
 		}

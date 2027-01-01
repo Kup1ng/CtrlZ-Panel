@@ -353,7 +353,7 @@ func TestEgressTableAllowsExactlyWhatItNames(t *testing.T) {
 		if len(p) != 0 {
 			t.Fatal(p)
 		}
-		return len(judgeNoEgress(recs, rl, allow, roots, []netip.Addr{netip.MustParseAddr("192.0.2.53")}, 0, 100)) == 0
+		return len(judgeNoEgress(recs, rl, allow, roots, []netip.Addr{netip.MustParseAddr("192.0.2.53")}, 0, 100, roleClient)) == 0
 	}
 	for _, tc := range []struct {
 		src, dst, proto string
@@ -415,7 +415,7 @@ func TestEgressFindingsOfOneKindAreCounted(t *testing.T) {
 	for i := 1; i <= 13; i++ {
 		hints = append(hints, netip.AddrFrom4([4]byte{198, 51, 100, byte(i)}))
 	}
-	got := judgeNoEgress(recs, roles, nil, hints, nil, 0, 100)
+	got := judgeNoEgress(recs, roles, nil, hints, nil, 0, 100, roleClient)
 	all := strings.Join(got, "\n")
 	if len(got) != egressShown+3 {
 		t.Fatalf("%d findings, want %d lines of the flood, its count and the two others:\n%s", len(got), egressShown, all)

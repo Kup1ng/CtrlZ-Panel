@@ -7,6 +7,17 @@
   <mark_cache_size from_env="CH_MARK_CACHE_SIZE"/>
   <index_mark_cache_size from_env="CH_INDEX_MARK_CACHE_SIZE"/>
   <primary_index_cache_size from_env="CH_PRIMARY_INDEX_CACHE_SIZE"/>
+  <!-- The two other caches of this version that our queries can fill, and whose defaults no sum counted (P5 6.3). They are
+       written here and not in the profiles: every profile has the same number, and a server installed by an earlier release
+       gets it with this file, whatever its compose.env holds.
+       Compiled expressions (default 128 MiB): the readers' aggregations are compiled, so the cache stays, bounded to 8 MiB,
+       which the sizes test adds to each profile. An evicted entry is compiled again when it is next asked for.
+       Query condition cache (the image's config gives it 101 MiB): off. A hit skips granules where an earlier run of the
+       very same condition found no row. Tenant and time are already pruned by the sorting key, so that helps a selective
+       filter sent again over the same range (the bounds of a page change once per step of its chart), and without it the
+       repeat reads what its first run had to read within the same limits. What that costs is not measured. -->
+  <compiled_expression_cache_size>8388608</compiled_expression_cache_size>
+  <query_condition_cache_size>0</query_condition_cache_size>
   <!-- Past this a merge waits instead of taking memory a reader or the hub's insert needs. -->
   <merges_mutations_memory_usage_soft_limit from_env="CH_MERGES_SOFT_LIMIT"/>
   <listen_host>0.0.0.0</listen_host>

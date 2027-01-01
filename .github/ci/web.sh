@@ -18,6 +18,8 @@
 #   run         as the web user: stand-ins for the two files the snapshot lacks, then scripts/ci-web.sh, whole or the one part
 #   stack-flows, stack-functional
 #               as the web user: the same stand-ins, a rootless daemon, the Panel image, then step 10 of scripts/ci-web.sh
+#   lab-images  the job web-images of vmlab.yml: the same stand-ins and daemon, then the two dashboard images of the VM lab, saved
+#               where labweb.sh seal takes them to encrypt them for the lab's job
 #
 # Two users. The runner's worker process keeps the token in its memory for the whole job, to mask it in the log, and runs
 # as the user `runner`; a process of that same user can raise the worker's core limit and kill it into a core dump, or
@@ -48,10 +50,11 @@ fail() { printf 'web: %s\n' "$*" >&2; exit 1; }
 
 # ---- parts -----------------------------------------------------------------------------------------------------------
 # Step 9 runs in parts so that no part takes much over 40 minutes (the whole of it took 2 h 20 min), and so that steps 2 to 8
-# have their verdict in a job of their own. Nothing built passes between jobs (the build holds HeroUI Pro code and must never
-# be an artifact or a cache entry of a public repository), so every part installs and builds for itself and is one more HeroUI
-# download. web_parts is the number of cells of web-tests; ci.yml's matrix, check-tree.mjs and summary.sh say the same number,
-# and web.test.mjs compares them.
+# have their verdict in a job of their own. Nothing built passes between these jobs: the build holds HeroUI Pro code, which must
+# never be in an artifact or a cache entry of a public repository in a form others can read, so every part installs and builds for
+# itself and is one more HeroUI download. (The one hand-over between jobs is vmlab.yml's: two images sealed to a key that the
+# receiving job makes for one run and destroys, labweb.sh.) web_parts is the number of cells of web-tests; ci.yml's matrix,
+# check-tree.mjs and summary.sh say the same number, and web.test.mjs compares them.
 web_parts=4
 # Does the tree's ci-web.sh take a part? The one rule, asked by plan, by run and by the summary job, each in its own checkout.
 # A tree that does not (one cut before the switch) runs steps 1 to 9 as one, in the job web, as before.
@@ -167,8 +170,9 @@ web_inputs() {
     $0 == "" { next }
     # Go-side files that web tests read as contracts: fieldCodes.test.ts (adminapi, pwstrength), errors.test.ts (httpx),
     # auditView.test.ts (the audit registry) and kindPresets.test.ts (the preset seed, which tsc also compiles). fieldCodes.test.ts
-    # reads the installer in nodeadmin as well, and adminAlertText.test.ts the alert kinds of every Postgres migration.
-    /^internal\/(adminapi|auth\/pwstrength|auth\/audit|httpx|nodeadmin)\// { print; next }
+    # reads the installer in nodeadmin as well, and adminAlertText.test.ts the alert kinds of every Postgres migration, of the
+    # store and of the writers that say what happened in a reason (the compiler and the periodic jobs).
+    /^internal\/(adminapi|auth\/pwstrength|auth\/audit|httpx|nodeadmin|store|compiler|worker\/periodic)\// { print; next }
     /^migrations\/(seed|postgres)\// { print; next }
     # e2e-seed.test.ts (tools/web-lint) holds the SMS template keys of scripts/e2e-seed.mjs against this one file.
     /^internal\/sms\/templates\.go$/ { print; next }
@@ -271,6 +275,11 @@ webfast() {
 # above, or a Defaults that drops the password check, fails the job.
 web_lock() { # 0 for the web job, 1 for a webstack job (lock-stack)
   stack=$1
+  # "Re-run failed jobs" of vmlab.yml would start web-images again beside the first attempt's artifacts: refused here, the job's
+  # first step after the checkout, before a HeroUI download is spent (labweb.sh refuses it in the lab's job).
+  if [ "${GITHUB_JOB:-}" = web-images ] && [ "${GITHUB_RUN_ATTEMPT:-}" != 1 ]; then
+    fail "lock: a re-run cannot hand images over (the artifacts of the first attempt stay); start a new run"
+  fi
   [ "$(id -u)" != 0 ] || fail "lock: runs as the runner's user, not as root"
   runner_user=$(id -un)
   runner_home=$(getent passwd "$runner_user" | cut -d: -f6)
@@ -349,7 +358,7 @@ for f in /etc/sudoers.d/*; do
 done
 # A name with a dot is skipped by sudo, so the rule is checked under one and then moved into place.
 c="/bin/sh $OPT/web.sh as-web"
-printf '%s ALL=(%s) NOPASSWD: %s deps, %s heroui, %s run, %s stack-flows, %s stack-functional\n' "$RUNNER_USER" "$WEB_USER" "$c" "$c" "$c" "$c" "$c" >/etc/sudoers.d/ctrlz.web
+printf '%s ALL=(%s) NOPASSWD: %s deps, %s heroui, %s run, %s stack-flows, %s stack-functional, %s lab-images\n' "$RUNNER_USER" "$WEB_USER" "$c" "$c" "$c" "$c" "$c" "$c" >/etc/sudoers.d/ctrlz.web
 chmod 0440 /etc/sudoers.d/ctrlz.web
 visudo -cqf /etc/sudoers.d/ctrlz.web
 mv /etc/sudoers.d/ctrlz.web /etc/sudoers.d/ctrlzweb
@@ -786,10 +795,8 @@ web_stack() { # flows|functional
   [ "$status" = 0 ] || fail "stack-$1: scripts/ci-web.sh failed (exit $status)"
 }
 
-as_web_stack() { # flows|functional
-  grep -q 'CTRLZ_WEB_STACK_GITHUB' scripts/ci-web.sh || fail "stack: the tree's scripts/ci-web.sh does not know CTRLZ_WEB_STACK_GITHUB"
-  web_tree_ready
-  echo "web stack-$1: as $(id -un) in $tree; stand-ins:${standins:- none}"
+# The web user's rootless daemon, judged and tried before it is used. Sets $daemon (its process) and $log.
+stack_daemon() {
   XDG_RUNTIME_DIR="/run/user/$(id -u)"
   [ -d "$XDG_RUNTIME_DIR" ] && [ -w "$XDG_RUNTIME_DIR" ] || fail "stack: no runtime directory $XDG_RUNTIME_DIR (lock-stack makes it)"
   DOCKER_HOST="unix://$XDG_RUNTIME_DIR/docker.sock"
@@ -823,6 +830,13 @@ as_web_stack() { # flows|functional
   canary=$(printf 'FROM %s\n' "$base" | docker build -q -) || { tail -n 40 "$log" >&2; fail "stack: the rootless daemon cannot fetch the pinned base image"; }
   docker run --pull never --rm --ulimit nofile=65536:65536 --sysctl net.mptcp.enabled=0 -v /home/node "$canary" true || { tail -n 40 "$log" >&2; fail "stack: the rootless daemon cannot run a container"; }
   docker image rm "$canary" >/dev/null
+}
+
+as_web_stack() { # flows|functional
+  grep -q 'CTRLZ_WEB_STACK_GITHUB' scripts/ci-web.sh || fail "stack: the tree's scripts/ci-web.sh does not know CTRLZ_WEB_STACK_GITHUB"
+  web_tree_ready
+  echo "web stack-$1: as $(id -un) in $tree; stand-ins:${standins:- none}"
+  stack_daemon
   sh .github/ci/build-image.sh
   left=$(($(stack_minutes "$1") * 60 - stack_margin - ($(date +%s) - $(cat "$opt/start"))))
   [ "$left" -ge 600 ] || fail "stack: $left s are left before the time bound of the job, too few to start step 10"
@@ -832,6 +846,46 @@ as_web_stack() { # flows|functional
   CTRLZ_WEB_STACK_GITHUB="$1" timeout -k 300 "$left" sh scripts/ci-web.sh </dev/null || status=$?
   sh "$opt/images.sh" after || status=1
   kill "$daemon" 2>/dev/null || true
+  return "$status"
+}
+
+# ---- the VM lab's images ---------------------------------------------------------------------------------------------
+# The two real dashboards for the VM lab (vmlab.yml, job web-images; p6-ops 11.6), built on the rootless daemon from the packages
+# the heroui step left in the tree. They are saved for labweb.sh seal, which encrypts them; nothing else takes them out.
+#
+# The bounds of the hand-over are nested (labweb.sh): the build's is here.
+lab_build_seconds=1800
+
+web_lab_images() {
+  [ -f "$work/installed" ] || fail "lab-images: the install steps did not finish"
+  [ -z "${HEROUI_AUTH_TOKEN+set}" ] || fail "lab-images: the install token reached a step that runs the tree's code"
+  locked lab-images
+  [ -f "$opt/stack" ] || fail "lab-images: the job was locked with lock, not lock-stack"
+  status=0
+  as_web_muted lab-images || status=$?
+  case "$status" in
+    0) ;;
+    124) fail "lab-images: the build reached its time bound of $lab_build_seconds s" ;;
+    *) fail "lab-images: the two images were not built (exit $status)" ;;
+  esac
+}
+
+as_web_lab_images() {
+  [ -f scripts/vmlab/web-images.sh ] || fail "lab-images: the tree has no scripts/vmlab/web-images.sh"
+  web_tree_ready
+  echo "web lab-images: as $(id -un) in $tree; stand-ins:${standins:- none}"
+  stack_daemon
+  rm -f "$opt/report/web.tar"
+  status=0
+  timeout -k 60 "$lab_build_seconds" sh scripts/vmlab/web-images.sh lab </dev/null || status=$?
+  sh "$opt/images.sh" after || status=1
+  if [ "$status" = 0 ]; then
+    if docker save -o "$opt/report/web.tar" ctrlz/web-panel:lab ctrlz/web-admin:lab; then chmod 0644 "$opt/report/web.tar"; else status=1; fi
+  fi
+  kill "$daemon" 2>/dev/null || true
+  # No process of the tree lives on beside the step that reads web.tar (labweb.sh seal): kill -1 reaches only this user's
+  # processes, and not the shell that sends it.
+  kill -9 -1 2>/dev/null || true
   return "$status"
 }
 
@@ -849,12 +903,14 @@ case "${1:-}" in
   run) web_run ;;
   stack-flows) web_stack flows ;;
   stack-functional) web_stack functional ;;
+  lab-images) web_lab_images ;;
   as-web)
     case "${2:-}" in
       deps|heroui|run) as_web_env; "as_web_$2" ;;
       stack-flows) as_web_env; as_web_stack flows ;;
       stack-functional) as_web_env; as_web_stack functional ;;
-      *) fail "usage: web.sh as-web deps|heroui|run|stack-flows|stack-functional" ;;
+      lab-images) as_web_env; as_web_lab_images ;;
+      *) fail "usage: web.sh as-web deps|heroui|run|stack-flows|stack-functional|lab-images" ;;
     esac ;;
-  *) fail "usage: web.sh plan|web-inputs|parts|part-line|npmrc-check|lock|lock-stack|toolchain|deps|heroui|run|stack-flows|stack-functional" ;;
+  *) fail "usage: web.sh plan|web-inputs|parts|part-line|npmrc-check|lock|lock-stack|toolchain|deps|heroui|run|stack-flows|stack-functional|lab-images" ;;
 esac

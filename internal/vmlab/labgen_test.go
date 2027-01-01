@@ -1,6 +1,7 @@
 package vmlab
 
 import (
+	"crypto/sha256"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -12,10 +13,13 @@ import (
 // both the documentation of those shapes and the base every break in judge_selftest_test.go starts from, so a verdict that
 // stops reading a file turns a test red here and not in the first real run.
 //
-// It returns the directory and the secret list.
+// It returns the directory and the secret list. The private folder of the run (the dashboards' pages) stands beside the
+// directory, as $WORK/private stands beside the logs, so a break reaches a file of it as "../private/...".
 func writeGoodLab(t *testing.T) (string, []string) {
 	t.Helper()
-	dir := t.TempDir()
+	root := t.TempDir()
+	dir := filepath.Join(root, "logs")
+	t.Setenv(envPrivate, filepath.Join(root, "private"))
 	put := func(rel, text string) {
 		p := filepath.Join(dir, filepath.FromSlash(rel))
 		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
@@ -32,7 +36,7 @@ func writeGoodLab(t *testing.T) (string, []string) {
 		"FORMAT=1", "RUNNER_KVM=1", "SCENARIO=base", "NODE_COMMIT=" + strings.Repeat("9c", 20), "RELEASE=lab-1", "SOAK_MINUTES=60", "FAILOVER_MAX_SECONDS=90", "EXPECT_ANSWER=" + want,
 		"ADDR_panel=10.77.0.10,fd77:7a62:1::10", "ADDR_node1=10.77.0.11,fd77:7a62:1::11",
 		"ADDR_node2=10.77.0.12,fd77:7a62:1::12", "ADDR_client=10.77.0.20,fd77:7a62:1::20",
-		"DNS_IP_node1=10.77.0.111", "DNS_IP_node2=10.77.0.112", "",
+		"DNS_IP_node1=10.77.0.111", "DNS_IP_node2=10.77.0.112", "WEB=real", "",
 	}, "\n"))
 
 	// steps: each lasts 100 s but the soak, which lasts an hour and a minute.
@@ -42,6 +46,9 @@ func writeGoodLab(t *testing.T) (string, []string) {
 	for _, n := range stepOrder {
 		d := int64(100)
 		switch n {
+		// The parts beside 11.6 take no time here, so that the times the breaks below name stay those of the steps of 11.6.
+		case "dashboards", "fingerprint", "repeat-ways", "admin-verbs":
+			d = 0
 		case "soak":
 			d = 3660
 		case "power-off-panel", "power-off-primary":
@@ -206,5 +213,74 @@ func writeGoodLab(t *testing.T) (string, []string) {
 	put(fileSoakProbes, pr.String())
 	put(fileSoakBeat, hb.String())
 
+	writeGoodParts(put)
+
 	return dir, []string{"correct-horse-battery", "tok-0123456789abcdef"}
+}
+
+const goodSHA = "5f2b8a1c9d0e4f36a7b8c9d0e1f2a3b4c5d6e7f8091a2b3c4d5e6f708192a3b4"
+
+// goodPage is a sign-in page of a real dashboard as the lab saves it: a script, a stylesheet and a preloaded font, and the
+// font the stylesheet names.
+var goodPage = map[string]string{
+	"html": `<!DOCTYPE html><html><head><link rel="stylesheet" href="/_next/static/chunks/app.css" data-precedence="next"/>` +
+		`<link rel="preload" href="/_next/static/media/dana.woff2" as="font"/><script src="/_next/static/chunks/main.js" async=""></script>` +
+		`</head><body><script>self.__next_f.push([1,"x"])</script></body></html>` + "\n",
+	"css": "/* lab: /_next/static/chunks/app.css */\n@font-face{src:url(../media/dana.woff2) format(\"woff2\")}\n.a{background:url(data:image/png;base64,AA)}\n",
+	"headers": "HTTP/2 200 \r\ncontent-security-policy: default-src 'none'; script-src 'self' 'nonce-abc'; style-src 'self'; font-src 'self'; " +
+		"img-src 'self' data:; connect-src 'self' https://*.verify.dns.lab.test; frame-ancestors 'none'\r\ncontent-type: text/html; charset=utf-8\r\n",
+	"tsv": "/fa/login\t200\t900\ttext/html; charset=utf-8\n" +
+		"/_next/static/chunks/app.css\t200\t300\ttext/css; charset=utf-8\n" +
+		"/_next/static/media/dana.woff2\t200\t4000\tfont/woff2\n" +
+		"/_next/static/chunks/main.js\t200\t5000\tapplication/javascript; charset=utf-8\n",
+}
+
+// goodFacts are the rows of a step that did everything its table asks.
+func goodFacts(table []fact) string {
+	all := map[string]string{}
+	var out strings.Builder
+	for _, f := range table {
+		var v string
+		switch {
+		case f.Want == "sha256":
+			v = fmt.Sprintf("%x", sha256.Sum256([]byte(f.Case+f.Name)))
+		case strings.HasPrefix(f.Want, "has "):
+			v = f.Want[len("has "):]
+		case strings.HasPrefix(f.Want, ">="):
+			v = f.Want[2:] + "0"
+		case strings.HasPrefix(f.Want, "!="):
+			v = fmt.Sprintf("%x", sha256.Sum256([]byte("other "+f.Case+f.Name)))
+		case strings.HasPrefix(f.Want, "="):
+			v = all[f.Want[1:]]
+		default:
+			v = f.Want
+		}
+		all[f.Case+"."+f.Name] = v
+		fmt.Fprintf(&out, "%s\t%s\t%s\n", f.Case, f.Name, v)
+	}
+	return out.String()
+}
+
+// writeGoodParts writes the files of the parts beside 11.6 (scripts/vmlab/basesteps.sh).
+func writeGoodParts(put func(rel, text string)) {
+	put(fileCheck, "ready\t0\t"+goodSHA+"\t"+goodSHA+"\nssh2222\t37\t"+goodSHA+"\t"+goodSHA+"\n")
+	put(fileCheckReadyOut, "install --check: every check of step 1 passed; nothing was changed\n")
+	put(fileCheckSSHOut, "install: sshd of this server listens on TCP 2222 (read from ssh.socket), and the panel's firewall opens TCP 22 alone\n")
+	fp := strings.TrimSuffix(strings.Repeat("A1:", 32), ":")
+	put(fileFingerprint, "issuer\tCN = Caddy Local Authority - ECC Intermediate\ndoc\t"+fp+"\nserved\t"+fp+"\n")
+	for _, h := range dashboardHosts {
+		for _, ext := range []string{"html", "css"} {
+			put("../private/dashboards/"+h.name+"."+ext, goodPage[ext])
+		}
+		for _, ext := range []string{"headers", "tsv"} {
+			put("dashboards/"+h.name+"."+ext, goodPage[ext])
+		}
+	}
+	put(fileWays, goodFacts(waysFacts))
+	put(fileVerbs, goodFacts(verbsFacts))
+	hunt := ""
+	for _, s := range huntSources {
+		hunt += s + "\t120\t1\t0\n"
+	}
+	put(fileHunt, hunt)
 }

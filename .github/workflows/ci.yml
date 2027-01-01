@@ -481,7 +481,8 @@ jobs:
   # The web tier (D94): scripts/ci-web.sh, both Next.js apps and the packages they share. For a tree whose ci-web.sh takes a
   # part, this job runs steps 1 to 8, so that their verdict comes in minutes, and the job web-tests below runs step 9 in four
   # parts; for a tree that does not, this job runs steps 1 to 9 as one (web.sh asks the tree itself). No cache action is allowed
-  # and nothing built may leave a job (the build holds HeroUI Pro code and the repository is public), so every job here installs
+  # and nothing built may leave a job of this workflow in a form others can read (the build holds HeroUI Pro code and the
+  # repository is public; vmlab.yml alone hands two sealed images from one job to another), so every job here installs
   # and builds for itself, and each is one HeroUI download: five for a run with the browser tests, one without. plan.sh says
   # whether this run carries them (main, ci/full-*, a run by hand, and a lane that changes what they read; ci/webfast-<label>
   # carries this job alone).

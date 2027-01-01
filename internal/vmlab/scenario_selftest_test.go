@@ -257,10 +257,18 @@ func TestEveryRegisteredScenarioIsSound(t *testing.T) {
 		if s.Budget <= 0 || s.Budget >= maxScenarioBudget {
 			t.Errorf("%s: a budget of %v; a job ends at 360 minutes and builds the release first, so under %v", w, s.Budget, maxScenarioBudget)
 		}
-		if !slices.Equal(s.Nodes, []string{roleNode1, roleNode2}) && !slices.Equal(s.Nodes, []string{roleNode1, roleNode2, roleNode3}) {
+		steps := []string{"boot", "canary-start", "install-panel", "canary-end"}
+		switch {
+		case s.PanelOnly:
+			if len(s.Nodes) != 0 {
+				t.Errorf("%s: a run of the panel alone has the nodes %v", w, s.Nodes)
+			}
+		case !slices.Equal(s.Nodes, []string{roleNode1, roleNode2}) && !slices.Equal(s.Nodes, []string{roleNode1, roleNode2, roleNode3}):
 			t.Errorf("%s: the nodes %v, want node1 and node2 with or without node3", w, s.Nodes)
+		default:
+			steps = append(steps, "install-nodes")
 		}
-		for _, step := range []string{"boot", "canary-start", "install-panel", "install-nodes", "canary-end"} {
+		for _, step := range steps {
 			if !slices.Contains(s.Steps, step) {
 				t.Errorf("%s: no step %s", w, step)
 			}

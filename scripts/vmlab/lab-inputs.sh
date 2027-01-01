@@ -15,11 +15,17 @@
 # beside VMLAB_IMAGE_URL when unset; the SHA-256 is given by the job, from the announced fetch), VMLAB_RELEASE_BIN (a built ctrlz-release; by default
 # the lab build in REL/tools, which lab-release.sh tools makes), VMLAB_IMAGE_URL and VMLAB_IMAGE_SHA256 are read by vmlab.sh and
 # only checked here for the announcement of the cloud image.
+# VMLAB_WEB: which web-panel and web-admin images the lab release carries. `placeholder` (the default) builds web-placeholder, which
+# takes seconds and is enough for the scenarios that never look at a dashboard; `real` takes the two real dashboards that are
+# already on this machine under the tag VMLAB_WEB_TAG (ctrlz/web-panel:TAG and ctrlz/web-admin:TAG). This script builds neither
+# and holds no install credential: web-images.sh builds them where the packages are installed, and on GitHub the job that builds
+# them hands them to the lab sealed (ci/). The scenarios `base` and `standard` ask for real, and their judges refuse a run
+# whose release has the placeholder.
 #
 # Order of `build`: gate; the lab tools; the Node tools (ctrlz-node with -tags ctrlz_lab, because shared/netclass refuses the lab's private
 # pair addresses otherwise; ctrlz-verify; ctrlz-bundle; ctrlz-probe); the Ubuntu packages (release-debs.sh); the Docker packages and Xray
-# that sources.yaml pins; the root zone; the fixture catalogue; the bases of real size; the images; the two prebuilt bundles;
-# release-info.json.
+# that sources.yaml pins; the root zone; the fixture catalogue; the bases of real size; the images (VMLAB_WEB); the two prebuilt
+# bundles; release-info.json.
 set -Eeuo pipefail
 
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
@@ -37,6 +43,8 @@ if [ -z "${RELEASE_OS_MANIFEST_URL:-}" ] && [[ ${VMLAB_IMAGE_URL:-} == *.img ]];
   export RELEASE_OS_MANIFEST_URL=${VMLAB_IMAGE_URL%.img}.manifest
 fi
 SOURCES=${RELEASE_SOURCES:-$REPO/tools/release/sources.yaml}
+VMLAB_WEB=${VMLAB_WEB:-placeholder}
+VMLAB_WEB_TAG=${VMLAB_WEB_TAG:-}
 die() { echo "lab-inputs: $*" >&2; exit 1; }
 say() { echo "lab-inputs: $*" >&2; }
 
@@ -169,6 +177,17 @@ node_prebuilts() {
   done
 }
 
+# The real dashboards, asked for before anything is downloaded: a run that would end without them wastes the whole of that.
+# Both names are looked for here, so the later `docker tag` cannot be the first to find one missing.
+need_web_images() {
+  local app
+  [[ $VMLAB_WEB_TAG =~ ^[A-Za-z0-9_][A-Za-z0-9_.-]*$ ]] || die "VMLAB_WEB=real needs VMLAB_WEB_TAG, the tag of the two images (scripts/vmlab/web-images.sh)"
+  for app in panel admin; do
+    docker image inspect "ctrlz/web-$app:$VMLAB_WEB_TAG" >/dev/null 2>&1 ||
+      die "VMLAB_WEB=real needs ctrlz/web-panel:$VMLAB_WEB_TAG and ctrlz/web-admin:$VMLAB_WEB_TAG on this machine (scripts/vmlab/web-images.sh)"
+  done
+}
+
 do_build() {
   do_gate
   [ -n "$node" ] && [ -f "$node/packaging/install/node.sh" ] || die "--node-repo (or VMLAB_NODE_REPO) must be a checkout of the Node repository"
@@ -180,6 +199,12 @@ do_build() {
   rm -f "$REL/NODE_COMMIT"
   [ -e "$node/.git" ] && node_commit=$(git -C "$node" rev-parse --verify HEAD) || die "--node-repo is not a git checkout with a commit, so the run could not say which Node it judged"
   printf '%s\n' "$node_commit" >"$REL/NODE_COMMIT"
+  rm -f "$REL/WEB"
+  case $VMLAB_WEB in
+    placeholder) ;;
+    real) need_web_images ;;
+    *) die "VMLAB_WEB is $VMLAB_WEB, not placeholder or real" ;;
+  esac
   local version; version=$(cat "$REL/VERSION")
   # The release the upgrade step goes to: the last part of the name one higher.
   local version_next="${version%.*}.$(( 10#${version##*.} + 1 ))"
@@ -241,15 +266,21 @@ do_build() {
   unzip -q -o "$zip" xray LICENSE -d "$IN/xray-unzip"
   printf 'Xray-core %s, MPL-2.0, in a lab build of Ctrl Z. Not a release: THIRD_PARTY_NOTICES is not generated for a lab run.\n' "$tag" >"$IN/xray-unzip/NOTICE"
 
-  say "images (the two lab image commands, then release-images.sh)"
+  say "images (the lab's Panel image, the web images of VMLAB_WEB=$VMLAB_WEB, then release-images.sh)"
   ( cd "$REPO"
     docker build -f deploy/docker/lab.Dockerfile -t "ctrlz/panel:$version" .
-    docker build -f deploy/docker/web-placeholder.Dockerfile -t "ctrlz/web-panel:$version" -t "ctrlz/web-admin:$version" .
+    if [ "$VMLAB_WEB" = real ]; then
+      for app in panel admin; do docker tag "ctrlz/web-$app:$VMLAB_WEB_TAG" "ctrlz/web-$app:$version"; done
+    else
+      docker build -f deploy/docker/web-placeholder.Dockerfile -t "ctrlz/web-panel:$version" -t "ctrlz/web-admin:$version" .
+    fi
     sh scripts/release-images.sh "$BIN" "$version" "$IN/images"
     # Release 2 is the same images under its own name: an upgrade loads them and switches the tags.
     local img
     for img in panel web-panel web-admin; do docker tag "ctrlz/$img:$version" "ctrlz/$img:$version_next"; done
     sh scripts/release-images.sh "$BIN" "$version_next" "$IN/images-next" )
+  # Which web images the release holds goes to meta.env (vmlab.sh), so that a judge knows what its dashboard check looked at.
+  printf '%s\n' "$VMLAB_WEB" >"$REL/WEB"
 
   say "prebuilt node and xray bundles (each twice: one for the panel tree, one a version higher for the import step; node a third time for release 2)"
   node_prebuilts

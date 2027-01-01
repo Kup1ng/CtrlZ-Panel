@@ -5,6 +5,8 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -18,8 +20,9 @@ import (
 	"github.com/Kup1ng/CtrlZ-Panel/internal/secret"
 )
 
-// miniClickHouseNumbers are the CH_ lines of profiles/mini.env, the settings that a server of this profile gives ClickHouse.
-func miniClickHouseNumbers(t *testing.T) map[string]string {
+// miniProfile is what profiles/mini.env gives the ClickHouse of a server of this profile: the CH_ numbers of its settings and the
+// memory of its container.
+func miniProfile(t *testing.T) (numbers map[string]string, memory string) {
 	t.Helper()
 	b, err := os.ReadFile(filepath.Join(repoRootOf(t), "deploy", "compose", "profiles", "mini.env"))
 	if err != nil {
@@ -28,11 +31,44 @@ func miniClickHouseNumbers(t *testing.T) map[string]string {
 	out := map[string]string{}
 	for _, line := range strings.Split(string(b), "\n") {
 		k, v, ok := strings.Cut(strings.TrimSpace(line), "=")
-		if ok && strings.HasPrefix(k, "CH_") {
+		switch {
+		case !ok:
+		case k == "MEM_CLICKHOUSE":
+			memory = v
+		case strings.HasPrefix(k, "CH_"):
 			out[k] = v
 		}
 	}
-	return out
+	return out, memory
+}
+
+// miniLabOptions is what the mini test's server has on top of the lab: the memory of the profile's container, and the user that
+// reads its counters.
+func miniLabOptions(t *testing.T, memory, meterPassword string) []labOption {
+	t.Helper()
+	return []labOption{withMemory(memory), withMeter(t, meterPassword)}
+}
+
+// TestTheMiniLabHasTheMemoryOfItsProfile is container-free: mini's numbers on a server without mini's container are not mini. Such
+// a server keeps freed pages, which the product's does not. The loader of the test below was refused (code 241) on such a server at a
+// resident memory far over what it had counted itself. That the kept pages made that difference is inferred and not measured: the
+// server's forecast of its growth gives the same message, with or without the limit (read_mini_kernel_test.go).
+//
+// Mutations: miniLabOptions without withMemory; MEM_CLICKHOUSE not read from mini.env; a swap limit over the memory limit.
+func TestTheMiniLabHasTheMemoryOfItsProfile(t *testing.T) {
+	_, memory := miniProfile(t)
+	if !regexp.MustCompile(`^[1-9][0-9]*m$`).MatchString(memory) {
+		t.Fatalf("MEM_CLICKHOUSE of mini.env is %q, not a number of MiB", memory)
+	}
+	var setup labSetup
+	for _, o := range miniLabOptions(t, memory, "Pw-lab") {
+		o(&setup)
+	}
+	for _, flag := range []string{"--memory", "--memory-swap"} {
+		if i := slices.Index(setup.flags, flag); i < 0 || i+1 >= len(setup.flags) || setup.flags[i+1] != memory {
+			t.Errorf("the lab of the profile mini starts with %q, want %s %s", setup.flags, flag, memory)
+		}
+	}
 }
 
 // TestReadersUnderTheLimitsOfMini runs the queries a person makes on a panel of the profile mini against a real server with that
@@ -40,12 +76,18 @@ func miniClickHouseNumbers(t *testing.T) map[string]string {
 // mode preview. The sizes tests only add the numbers up, and the other reader tests run with the defaults of the Compose file,
 // which are those of small. mini gives one query 48 MiB and not 80: a query that needs more answers analytics_too_heavy on an
 // ordinary page of a rebuilt 6 GB server, and only a run like this one says so. The loaded data is that of the CI shape of
-// TestReadersOverLoadedTables, not the size of 100 users.
+// TestReadersOverLoadedTables, not the size of 100 users. The server's container has the profile's memory too, and a failure prints
+// what the server held (read_mini_memory_test.go, read_mini_kernel_test.go).
 //
-// Mutations: CH_QUERY_MAX_MEMORY or CH_API_USER_MAX_MEMORY of mini.env cut to a size the queries do not fit; a reader query that
-// holds a whole range in memory; the profile's numbers not reaching the server (the settings are read back).
+// Mutations: the server started without the profile's memory limit (the allocator keeps freed pages); CH_QUERY_MAX_MEMORY or
+// CH_API_USER_MAX_MEMORY of mini.env cut to a size the queries do not fit; a reader query that holds a whole range in memory; the
+// profile's numbers not reaching the server (the settings are read back).
 func TestReadersUnderTheLimitsOfMini(t *testing.T) {
-	limits := miniClickHouseNumbers(t)
+	limits, memory := miniProfile(t)
+	containerMiB, err := strconv.ParseInt(strings.TrimSuffix(memory, "m"), 10, 64)
+	if err != nil {
+		t.Fatalf("MEM_CLICKHOUSE of mini.env: %v", err)
+	}
 	// The lab takes every CH_ variable of the Compose service from the test's environment.
 	for k, v := range limits {
 		t.Setenv(k, v)
@@ -56,7 +98,10 @@ func TestReadersUnderTheLimitsOfMini(t *testing.T) {
 	s.turns = admission.AnalyticsProcessTurnsMini
 	// The limits under test are the readers'; the loader is no part of the product and must fit beside them.
 	s.lean = true
-	lab := startCHLab(t)
+	meterPassword := "Pw" + uuid.NewString()
+	lab := startCHLab(t, miniLabOptions(t, memory, meterPassword)...)
+	watchMiniMemory(t, lab, meterPassword, containerMiB)
+	requireKnownCaches(t, lab)
 	now := time.Now().UTC()
 	tenants := readTenants(s)
 	loadReadData(t, lab, s, tenants, now)

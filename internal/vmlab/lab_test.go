@@ -11,7 +11,8 @@ import (
 // when unset; scenario_test.go). A log of another scenario is refused. It is the one test of this
 // package that reads the real world; every other test here proves a verdict on made-up text and must run everywhere.
 //
-// It runs only in the vmlab job: CTRLZ_VMLAB=1 turns it on and CTRLZ_VMLAB_LOGS names the directory. The shard runner
+// It runs only in the vmlab job: CTRLZ_VMLAB=1 turns it on and CTRLZ_VMLAB_LOGS names the directory (CTRLZ_VMLAB_PRIVATE, the
+// folder beside it that holds the dashboards' pages, is read by `base`, baseparts_judge_test.go). The shard runner
 // accepts exactly this skip while CTRLZ_VMLAB is off (ci/ rule: package internal/vmlab, test TestVMLab). With the switch
 // on, a missing directory is a failure and not a skip, because a green that judged nothing is worse than a red.
 func TestVMLab(t *testing.T) {
@@ -27,6 +28,10 @@ func TestVMLab(t *testing.T) {
 		word = scenarioBase
 	}
 	secrets := readSecretList(t, os.Getenv("CTRLZ_VMLAB_SECRETS"))
+	// The words the vmlab job looks for: a run that did not start passes, and must not read as a run that proved something.
+	if why, skipped := notRunWord(dir, scenarios[word]); skipped {
+		t.Log("vmlab: NOT RUN: " + why)
+	}
 	for _, p := range judgeScenario(dir, word, secrets) {
 		t.Error(p)
 	}

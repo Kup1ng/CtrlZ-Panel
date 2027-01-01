@@ -3,8 +3,8 @@
 # KVM machines on a network with no route out, the steps of 11.6, and the judge of the logs (internal/vmlab TestVMLab). One
 # phase per step of the workflow, so that each step has one exact run line:
 #
-#   probe   does the runner have /dev/kvm? Writes kvm=yes or kvm=no to $GITHUB_OUTPUT; every later step runs only on yes. A runner
-#           without KVM ends the job green, with the reason in the job summary: the lab on TCG would be too slow for the soak.
+#   probe   does the runner have /dev/kvm? Writes kvm=yes or kvm=no to $GITHUB_OUTPUT; the lab's steps run only on yes, the sweep
+#           always. A runner without KVM ends the job green, with the reason in the job summary: TCG would be too slow for the soak.
 #   tools   jq on the runner, and `scripts/vmlab/lab-release.sh tools` (the lab builds of ctrlz-host and ctrlz-release, and the
 #           release set of scripts/release-set.sh)
 #   inputs  the Node repository at NODE_REF and `scripts/vmlab/lab-inputs.sh build` (every download and build of the lab release's
@@ -12,7 +12,18 @@
 #   run     scripts/vmlab/vmlab.sh run WORD as root (the scenario: see vmlab_scenario): the image is fetched from VMLAB_IMAGE_URL and held to VMLAB_IMAGE_SHA256 (both
 #           from the step's env, named in the workflow), the lab runs for VMLAB_SOAK_MINUTES, the logs end in the log directory
 #   judge   stops the lab's machines, then CTRLZ_VMLAB=1 go test -run TestVMLab over those logs; a skip or a missing pass line fails the step
-#   sweep   stops the lab's machines again, then: no value of the credential list of the run may be in a file that is about to be published
+#   sweep   stops the lab's machines again, then: no value of the credential list of the run may be in a file that is about to be published,
+#           and on a run with the real dashboards no file and no line of their build
+#
+# Three phases that only answer, for vmlab.yml's job word and for labweb.sh:
+#
+#   word    does this run carry the real dashboards? Writes real=0 or real=1 to $GITHUB_OUTPUT (the job web-images runs on 1)
+#   real    the same answer, 0 or 1 and nothing else, on stdout
+#   need    "<scenario> <MiB>": the memory labweb.sh asks of this runner before it asks for the scenario's images (0: none)
+#
+# The real dashboards (p6-ops 11.6, rows T-362, T-363 and T-373). For base and standard the job web-images builds the two images and
+# labweb.sh brings them here; inputs then asks lab-inputs.sh for VMLAB_WEB=real. Their pages and stylesheets, which carry compiled
+# HeroUI Pro code, stay in $work/private: the judge reads them there and no step uploads that directory.
 #
 # The directories. Logs go to $GITHUB_WORKSPACE/vmlab-logs, because the upload step names a path inside the workspace and no
 # expression (check-tree.mjs holds the upload to exactly that). Everything with a credential in it (the disks, the keys, the
@@ -31,6 +42,13 @@ tmp="${RUNNER_TEMP:-${TMPDIR:-/tmp}}"
 work="$tmp/vmlab-work"
 rel="$tmp/vmlab-release"
 list="$work/secrets.list"
+# What labweb.sh leaves for this script: the slices of the web build that the logs are searched for, and the mark of a scenario whose
+# real images were not asked for because its lab will not run here.
+needles="$tmp/vmlab-web.needles"
+not_run_mark="$tmp/vmlab-web.not-run"
+# The memory the lab's machines of the scenario standard need with the host's own share (MiB): machines_need of internal/vmlab, which
+# its test TestStandardNeedIsTheOneTheVMLabJobAsks holds to this line. Stated once.
+STANDARD_NEED_MIB=13824
 
 fail() { printf 'vmlab: %s\n' "$*" >&2; exit 1; }
 # The words with a step file and a judge in scripts/vmlab and internal/vmlab. A branch that asks for another is refused before the
@@ -47,6 +65,33 @@ vmlab_scenario() {
   esac
 }
 note() { printf '%s\n' "$*" >> "${GITHUB_STEP_SUMMARY:-/dev/null}"; }
+
+# The one rule for "real": the scenario is one whose row asks for the real dashboards, and the tree's lab-inputs.sh knows the
+# hand-over. A branch from before it spends no HeroUI download and runs as it did, with the placeholder.
+vmlab_real() {
+  s=$(vmlab_scenario) || exit 1
+  r=0
+  case $s in
+    base | standard)
+      st=0
+      grep -q VMLAB_WEB_TAG "$here/scripts/vmlab/lab-inputs.sh" || st=$?
+      # 1 is a tree from before the hand-over. Anything above it is a file that cannot be read, which says neither.
+      case $st in 0) r=1 ;; 1) ;; *) fail "scripts/vmlab/lab-inputs.sh cannot be read, so nobody can say which images this run carries" ;; esac
+      ;;
+  esac
+  echo "$r"
+}
+vmlab_word() {
+  r=$(vmlab_real) || exit 1
+  echo "real=$r"
+  echo "real=$r" >> "${GITHUB_OUTPUT:-/dev/null}"
+}
+vmlab_need() {
+  s=$(vmlab_scenario) || exit 1
+  m=0
+  [ "$s" != standard ] || m=$STANDARD_NEED_MIB
+  echo "$s $m"
+}
 
 vmlab_probe() {
   cd "$here"
@@ -104,6 +149,13 @@ vmlab_inputs() {
   fi
   # The first fetch of a file input that is announced and not pinned yet prints its size and hash, for a reviewed edit of
   # tools/release/sources.yaml; the build after it still refuses the unpinned file. With every input pinned this does nothing.
+  # The two real dashboards are on this machine's Docker when labweb.sh fetch loaded them; without a hand-over lab-inputs.sh
+  # builds its placeholder. Nothing the runner's environment holds may choose.
+  unset VMLAB_WEB VMLAB_WEB_TAG
+  r=$(vmlab_real) || exit 1
+  if [ "$r" = 1 ] && [ ! -e "$not_run_mark" ]; then
+    export VMLAB_WEB=real VMLAB_WEB_TAG=lab
+  fi
   bash scripts/vmlab/lab-inputs.sh pins --out "$rel" || fail "inputs: lab-inputs.sh pins ended with status $? (70 names a missing announcement)"
   bash scripts/vmlab/lab-inputs.sh build --out "$rel" --node-repo "$node" || fail "inputs: lab-inputs.sh build ended with status $? (70 names a missing announcement or pin)"
 }
@@ -121,6 +173,8 @@ vmlab_run() {
   # vmlab.sh ran as root: the judge (the runner's user) must read the logs and the list of values, and the upload must read the logs.
   sudo -n chown -R "$(id -u):$(id -g)" "$out"
   [ ! -e "$list" ] || sudo -n chown "$(id -u):$(id -g)" "$list"
+  # The pages of the dashboards, which only the judge reads.
+  [ ! -e "$work/private" ] || sudo -n chown -R "$(id -u):$(id -g)" "$work/private"
   [ "$rc" = 0 ] || fail "run: scripts/vmlab/vmlab.sh run $scenario ended with status $rc (status 70 names a missing input of lab-release.sh)"
 }
 
@@ -134,7 +188,7 @@ vmlab_judge() {
   # The judge reads text files only; 20 minutes is far above what it needs, and below the bound of the job.
   # The status of go test goes to a file because the pipe to tee hides it; it is read in an if, since under set -e the subshell of
   # the pipe would end at a failing go test before it could write the status.
-  { if CTRLZ_VMLAB=1 CTRLZ_VMLAB_SCENARIO="$scenario" CTRLZ_VMLAB_LOGS="$out" CTRLZ_VMLAB_SECRETS="$list" go test -count=1 -timeout 20m -v -run '^TestVMLab$' ./internal/vmlab/ 2>&1; then echo 0 > "$rcf"; else echo "$?" > "$rcf"; fi; } | tee "$log"
+  { if CTRLZ_VMLAB=1 CTRLZ_VMLAB_SCENARIO="$scenario" CTRLZ_VMLAB_LOGS="$out" CTRLZ_VMLAB_SECRETS="$list" CTRLZ_VMLAB_PRIVATE="$work/private" go test -count=1 -timeout 20m -v -run '^TestVMLab$' ./internal/vmlab/ 2>&1; then echo 0 > "$rcf"; else echo "$?" > "$rcf"; fi; } | tee "$log"
   [ "$(cat "$rcf")" = 0 ] || fail "judge: go test ended with status $(cat "$rcf")"
   # A green that judged nothing is worse than a red: a skip, or a -run that matches no test, exits 0.
   grep -q -- '^--- PASS: TestVMLab ' "$log" || fail "judge: no pass line for TestVMLab, so nothing was judged"
@@ -265,11 +319,31 @@ vmlab_sweep() {
   fi
   if [ -n "$(find "$out" -iname 'secrets*' -print -quit)" ]; then bad=1; why="a file named like the credential list was in the logs"; fi
   if [ -n "$(find "$out" -type l -print -quit)" ]; then bad=1; why="a symlink was in the logs"; fi
+  # The real dashboards are compiled HeroUI Pro code, and the log artifact of a public repository is public. A file of the build is
+  # refused by its name; a line of it that a crashed server or a message quoted is found by the slices labweb.sh fetch cut from the
+  # images. Only on a run that carries them: a tree without the hand-over writes the placeholder's own pages into its logs, and
+  # emptying those would leave such a run without evidence. When this script cannot tell, it says that the run did.
+  # The slices are there only when the images were loaded, whatever the tree's files say by now.
+  r=$(vmlab_real) || r=1
+  [ ! -e "$needles" ] || r=1
+  if [ "$r" = 1 ] && [ -n "$(find "$out" -type f \( -iname '*.html' -o -iname '*.css' -o -iname '*.js' -o -iname '*.woff2' -o -iname '*.map' \) -print -quit)" ]; then bad=1; why="a file of the web build was in the logs"; fi
+  if [ "$bad" = 0 ] && [ "$r" = 1 ] && [ ! -e "$not_run_mark" ]; then
+    if [ ! -s "$needles" ]; then
+      bad=1
+      why="there are no slices of the web build to search the logs for"
+    else
+      st=0
+      grep -rqaF -f "$needles" "$out" || st=$?
+      if [ "$st" != 1 ]; then bad=1; why="code of the web build was in the logs, or the logs could not be read"; fi
+    fi
+  fi
   if [ "$bad" = 1 ]; then
     # Under sudo: a file that is still root's cannot be removed by the runner's user.
     sudo -n find "$out" -mindepth 1 -delete || echo "vmlab: the log directory could not be emptied" >&2
     fail "sweep: $why; the log directory was emptied and nothing is uploaded"
   fi
+  # An empty list is right for a run that started no machine; for any other the judge refuses it. Here it must not read as a search.
+  if [ ! -s "$list" ]; then echo "vmlab: the run's credential list is empty or missing, so no credential was searched for"; return 0; fi
   echo "vmlab: the logs hold no value of the run's credential list"
 }
 
@@ -280,5 +354,8 @@ case "${1:-}" in
   run) vmlab_run ;;
   judge) vmlab_judge ;;
   sweep) vmlab_sweep ;;
-  *) fail "usage: vmlab.sh probe|tools|inputs|run|judge|sweep" ;;
+  word) vmlab_word ;;
+  real) vmlab_real ;;
+  need) vmlab_need ;;
+  *) fail "usage: vmlab.sh probe|tools|inputs|run|judge|sweep|word|real|need" ;;
 esac

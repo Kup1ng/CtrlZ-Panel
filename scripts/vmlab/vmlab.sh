@@ -11,7 +11,8 @@
 # file, which says how many nodes it has (SC_NODES, SC_FREE) and holds its run_step lines in scenario_WORD; and a judge file
 # that registers the same word (internal/vmlab/scenario_test.go). A word with no step file stops with exit 2.
 #
-# The machines: one panel (8 GiB), two or three nodes (1.5 GB each), one client (1 GB). They sit on a bridge whose only exit
+# The machines: one panel (8 GiB), two or three nodes (1.5 GB each), one client (1 GB); the scenario `standard` has one panel of
+# 12.5 to 13 GiB and nothing else, and ends with the word NOT RUN on a host that cannot hold it. They sit on a bridge whose only exit
 # is the host, and the host logs and drops every packet that is not for the lab itself (infra.sh). Everything the judge needs
 # ends in $VMLAB_OUT as plain text files whose names and shapes internal/vmlab/format_test.go and evidence_test.go list;
 # `go test ./internal/vmlab -run TestVMLab` with CTRLZ_VMLAB=1, CTRLZ_VMLAB_SCENARIO=WORD and CTRLZ_VMLAB_LOGS=$VMLAB_OUT
