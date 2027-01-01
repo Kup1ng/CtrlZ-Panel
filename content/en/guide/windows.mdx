@@ -1,0 +1,31 @@
+# Windows \{#windows\}
+
+Windows 11 can send DNS over HTTPS for the whole computer. Windows 10 cannot, so it uses Plain DNS, and its browsers need their own setting.
+
+## Before you start \{#before-you-start\}
+
+- You have an Endpoint, and you know its name. Every value below is filled in for the Endpoint you choose in the box above the steps.
+- On Windows 10, Plain DNS must be on for the Endpoint and your network must be linked. See [Plain DNS and how Ctrl Z knows it is you](/docs/guide/plain-dns-identity).
+- In place of the steps you can use **Help me configure, Automatic setup, Windows commands**: it gives commands to run in PowerShell as administrator. After you move this computer to another Endpoint, or get a new DoH token, set it up again with the new values. If you used the commands, run the new ones: they replace the DoH address that the earlier commands set. If you entered the address by hand in Settings, change it there, because the commands may not replace it.
+
+<Warning>
+  IPv6 DNS of your network stays in use unless you change it too. The steps and the commands set the IPv4 DNS only. If your network also hands out IPv6 DNS, Windows keeps using it, unencrypted and outside this Endpoint. Unticking Internet Protocol Version 6 in the properties of the connection stops that, and turns all IPv6 off for the connection, so do it only if your network works without IPv6.
+</Warning>
+
+## Steps \{#steps\}
+
+Choose the section for your version of Windows.
+
+### Windows 11 \{#windows-11\}
+
+<SetupSteps platform="windows" version="11" />
+
+### Windows 10 \{#windows-10\}
+
+<SetupSteps platform="windows" version="10" />
+
+## After you finish \{#after-you-finish\}
+
+On Windows 11, the DNS encryption setting must be Encrypted only for both addresses. Another choice lets Windows fall back to plain DNS, and the guide never asks for it.
+
+Run the [setup check](/docs/guide/check-your-setup). If nothing works, read [Nothing loads](/docs/guide/nothing-loads).
