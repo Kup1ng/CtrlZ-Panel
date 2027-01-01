@@ -1,0 +1,18 @@
+basicconstraints ca=false pathlen=-1
+extension 2.5.29.15 critical=true
+extension 2.5.29.17 critical=false
+extension 2.5.29.19 critical=true
+extension 2.5.29.35 critical=false
+extension 2.5.29.37 critical=false
+extkeyusage serverAuth
+key ECDSA P-256
+keyusage digitalSignature
+life 90000
+san dns=NAME
+sent 2
+sent[1] ca=true
+sent[1] issued sent[0]=true
+serial positive=true at-most-16-bytes=true
+signature ECDSA-SHA256
+subject 2.5.4.3=NAME
+version 3
