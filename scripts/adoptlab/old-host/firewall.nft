@@ -1,0 +1,393 @@
+# CtrlZ panel host firewall (test servers, Plan.md D80; p6-ops 9.5 written by hand until P6 renders it). Round 5 (hardening).
+# Two tables of our own, so Docker keeps its iptables-nft tables and a flush of ours never touches them. Each is closed on its own
+# (policy drop on every base chain, and each forward chain holds the same rows), so deleting one leaves the host closed, bridges
+# included, until the drift check puts it back:
+#   inet ctrlz        what the outside may start toward this host (22, 80, 443 open; 9443, NTP and NTS-KE for the nodes only), and
+#                     a full copy of the forward rows of inet ctrlz_panel at priority -10 (fw-tools.sh refuses a candidate whose
+#                     two forward chains differ).
+#   inet ctrlz_panel the same outside rows, plus what a container bridge (any br-*, docker0) may start and what may start into
+#                     one (p6-ops 9.5).
+# Both begin with the drop of IPv4 TCP with IP options (CVE-2026-98432) from every interface but lo: the two wires and the
+# container bridges.
+# Router adverts and DHCPv6 replies pass on %%UPLINK_IF%% only, and only from the provider's router (its link-local address and MAC below).
+# Loaded, in this order at boot, by ctrlz-firewall-boot.service: the fallback table, then this file, then a check that both chains of
+# both tables say `policy drop` (it loads the fallback again when not; it takes NO lock, since it runs in sysinit.target before any
+# other holder of the lock can exist). Later loads, by docker.service (ExecStartPre, so no container starts when this file does not
+# load) and by ctrlz-firewall.service, go through /usr/local/lib/ctrlz/fw-load, which takes /run/ctrlz-firewall.lock (root, 0600)
+# and, after the load, checks the same thing: `nft -f` succeeds for an empty file and for one cut off after the `delete` lines at the
+# top, which leave NO table; then fw-load puts the last confirmed copy (else the fallback) back and fails, so Docker stays down.
+# Nothing may ever delete these tables as a side effect of stopping a unit: an unfiltered host with chrony
+# on 123 is an open amplifier. The file below deletes and recreates both in one nft transaction, so a reload never has a gap.
+# Change it only through /root/fw/fw-tools.sh (candidate, rollback timer, confirm): see /etc/ctrlz/README-firewall.
+# TCP 22 must stay open in both tables. ctrlz-firewall.timer compares both loaded tables with the listing saved at the last
+# confirm and reloads this file when they differ (the order of rules and of elements per set counts, only the order of the
+# elements inside one set does not).
+
+# The provider's IPv6 router on %%UPLINK_IF%% (uplink6), seen on the host as the default route `via %%ROUTER6_LL%% proto ra` and
+# as the `router` neighbour with this MAC. Only an advert or a DHCPv6 reply that carries BOTH this link-local source address and
+# this source MAC is accepted: %%UPLINK_IF%% is a segment shared with other provider VMs, and any of them could otherwise send an advert
+# and take every IPv6 route and the reply half of every IPv6 session of this host. A VM that forges the router's MAC and address
+# defeats this (only the provider's port security stops that); it no longer takes a plain RA from any neighbour.
+# WHEN THE PROVIDER REPLACES THE ROUTER: change both values (ip -6 neigh show dev %%UPLINK_IF%%; ip -6 route show default), then
+# apply and confirm with fw-tools.sh. Until then IPv6 on %%UPLINK_IF%% keeps its address and routes until their lifetimes run out
+# (about half an hour for the default route) and then has no default route. IPv4 does not depend on this at all: SSH over IPv4,
+# the pages and the nodes' 9443, 4460 and NTP are unaffected.
+define uplink6_router_ll  = %%ROUTER6_LL%%
+define uplink6_router_mac = %%ROUTER6_MAC%%
+
+table inet ctrlz
+delete table inet ctrlz
+table inet ctrlz_panel
+delete table inet ctrlz_panel
+
+table inet ctrlz {
+	# The two test nodes, split by the wire they must arrive on. A node is trusted by (interface, source address) together, never
+	# by address alone: %%PRIV_IF%% is a shared L2 segment and rp_filter is loose (2), so a packet that claims %%NODE1_PRV4%% on %%UPLINK_IF%%, or a
+	# public node address on %%PRIV_IF%%, is not a node. The proxy addresses (%%NODE1_PROXY4%%, %%NODE2_PROXY4%%) never dial the panel and are not listed (chrony's
+	# allow files agree). Only these may reach the hub (9443), NTS-KE (4460) and NTP (123). The interface names are those of this
+	# host: %%UPLINK_IF%% faces the internet, %%PRIV_IF%% the provider's private segment. The source address is still only a claim on a shared
+	# wire: the hub's mTLS is the node's identity, and %%PRIV_IF%% carries permanent neighbour entries for the two private addresses
+	# (/etc/systemd/network/10-netplan-%%PRIV_IF%%.network.d/ctrlz-neigh.conf).
+	set nodes_pub4 {
+		type ipv4_addr
+		elements = { %%NODE1_MAIN4%%, %%NODE2_MAIN4%% }
+	}
+	set nodes_prv4 {
+		type ipv4_addr
+		elements = { %%NODE1_PRV4%%, %%NODE2_PRV4%% }
+	}
+
+	chain input {
+		type filter hook input priority filter; policy drop;
+		# First of all, before the established rule and every accept: IPv4 TCP with IP options (an IP header of other than 5
+		# words) from every interface but lo, so from a container bridge as well as from the two wires: a hub or Caddy that ran
+		# foreign code can set IP_OPTIONS on its own socket (no capability needed), and the host kernel then parses the packet on
+		# its input or forwarding path. Ubuntu's mitigation of CVE-2026-98432 (p6-ops 9.5, design review R22): the vulnerable kernel
+		# path is reached before any accept, so nothing may accept ahead of this. Ubuntu says it may break some connections: O18
+		# checks that SSH, the pages and the nodes' 9443, 4460 and NTP still connect. A log line first, rate-limited as 9.5 allows
+		# (never on a verdict).
+		iifname != "lo" meta nfproto ipv4 meta l4proto tcp ip hdrlength != 5 limit rate 6/minute burst 20 packets log prefix "cz-drop-ipopts "
+		iifname != "lo" meta nfproto ipv4 meta l4proto tcp ip hdrlength != 5 counter drop
+		iif "lo" accept
+		ct state established,related accept
+		ct state invalid drop
+		# No blanket accept for docker0 or br-*: what a bridge may say to this host is decided in inet ctrlz_panel (p6-ops 9.5),
+		# and anything it does not name is dropped there and here by the policy.
+		# ICMP: path MTU, unreachable and ping. No rate limit on a verdict (9.5): a limit on this accept would also drop the
+		# unreachable and time-exceeded messages of a path-MTU search during an echo flood, and the kernel limits replies itself.
+		ip protocol icmp icmp type { echo-request, destination-unreachable, time-exceeded, parameter-problem } accept
+		# ICMPv6 as 9.5 lists it: errors and ping; neighbour discovery at hop limit 255 (so only from the link); multicast listener
+		# messages from a link-local source at hop limit 1. Redirects (137), node information (139, 140) and the rest are dropped.
+		icmpv6 type { destination-unreachable, packet-too-big, time-exceeded, parameter-problem, echo-request } accept
+		ip6 hoplimit 255 icmpv6 type { nd-neighbor-solicit, nd-neighbor-advert } accept
+		ip6 saddr fe80::/10 ip6 hoplimit 1 icmpv6 type { mld-listener-query, mld-listener-report, mld-listener-done, mld2-listener-report } accept
+		# Router adverts and DHCPv6 replies only on uplink6 (%%UPLINK_IF%%, the one interface this host learns IPv6 routes on) and only from
+		# the provider's router: its link-local address AND its MAC (see the two `define` lines at the top, which say what to do
+		# when the router is replaced). %%UPLINK_IF%% and %%PRIV_IF%% are shared segments: an RA or a DHCPv6 reply from another VM there would give
+		# this host a route or a resolver of the sender's choosing. networkd also has accept-ra off for %%PRIV_IF%%
+		# (/etc/netplan/99-virt-%%PRIV_IF%%.yaml). The host uses no DHCPv6 (dhcp6: false), so the second row is for the day it does.
+		# Router solicitations (133) are dropped everywhere: this host advertises no routes. No rule accepts DHCPv4 (9.5): both
+		# netplan files say dhcp4: false, and a lease on a shared segment must not be taken from a stranger. IPv4 never depends
+		# on these two rows.
+		iifname "%%UPLINK_IF%%" ether saddr $uplink6_router_mac ip6 saddr $uplink6_router_ll ip6 hoplimit 255 icmpv6 type nd-router-advert counter accept
+		iifname "%%UPLINK_IF%%" ether saddr $uplink6_router_mac ip6 saddr $uplink6_router_ll ip6 daddr fe80::/10 udp sport 547 udp dport 546 counter accept
+		# 22, 80 and 443 only from the two wires. Without the interface, a container on a bridge this file does not know (a
+		# `docker network create`, an e2e project) could reach sshd and docker-proxy.
+		iifname { "%%UPLINK_IF%%", "%%PRIV_IF%%" } tcp dport { 22, 80, 443 } accept
+		iifname "%%UPLINK_IF%%" ip saddr @nodes_pub4 tcp dport { 9443, 4460 } accept
+		iifname "%%PRIV_IF%%" ip saddr @nodes_prv4 tcp dport { 9443, 4460 } accept
+		iifname "%%UPLINK_IF%%" ip saddr @nodes_pub4 udp dport 123 accept
+		iifname "%%PRIV_IF%%" ip saddr @nodes_prv4 udp dport 123 accept
+		# What no row names is the policy, with a log line so that a missing rule shows in the journal.
+		limit rate 6/minute burst 20 packets log prefix "cz-drop-input "
+		counter drop
+	}
+
+	# IANA special-purpose ranges (RFC 6890 and its updates), one set per family, used by egress and hub_ingress below. Nothing a
+	# container starts may reach them, except what a rule names ahead of the drop. auto-merge, because the prefixes overlap
+	# (2001::/23 holds 2001::/32 and 2001:db8::/32; ::/96 holds ::/128). IPv6 holds every prefix that embeds an IPv4 address
+	# (::/96, ::ffff:0:0/96, 64:ff9b::/96, 64:ff9b:1::/48, 2002::/16, Teredo 2001::/32), so a NAT64 or 6to4 address cannot name a
+	# private IPv4 host. br-cz-egress has no IPv6 today; the set is ready for the day it has.
+	set special4 {
+		type ipv4_addr
+		flags interval
+		auto-merge
+		elements = {
+			0.0.0.0/8, 10.0.0.0/8, 100.64.0.0/10, 127.0.0.0/8, 169.254.0.0/16, 172.16.0.0/12,
+			192.0.0.0/24, 192.0.2.0/24, 192.88.99.0/24, 192.168.0.0/16, 198.18.0.0/15,
+			198.51.100.0/24, 203.0.113.0/24, 224.0.0.0/4, 240.0.0.0/4
+		}
+	}
+	set special6 {
+		type ipv6_addr
+		flags interval
+		auto-merge
+		elements = {
+			::/96, ::ffff:0:0/96, 64:ff9b::/96, 64:ff9b:1::/48, 100::/64,
+			2001::/23, 2001:db8::/32, 2002::/16, 3fff::/20, 5f00::/16,
+			fc00::/7, fe80::/10, fec0::/10, ff00::/8
+		}
+	}
+	# What hub_ingress may dial: the nodes' DNS addresses, which is all the hub probes (internal/hub/hubprobe takes
+	# nodes.dns_advertised_ip). The nodes' private addresses are not here: the hub never dials them, and its traffic to them
+	# leaves %%PRIV_IF%% masqueraded as %%PANEL_PRV4%%, the panel's own private address, which a node firewall trusts as the panel. Add a
+	# private address only when the hub code dials it and the node file lists it in `probes` (p6-ops 9.5).
+	set hub_targets4 {
+		type ipv4_addr
+		elements = { %%NODE1_MAIN4%%, %%NODE2_MAIN4%% }
+	}
+
+	# THIS CHAIN IS A COPY of the forward chain of inet ctrlz_panel, line for line, except its priority (-10, so it runs first).
+	# Why: inet ctrlz used to be `policy accept` here and judged only DNAT traffic, so with inet ctrlz_panel gone (a delete, a
+	# fallback load over it) the bridges fell to Docker's chains alone, which let a container out to anything. Now either table
+	# alone keeps them closed. A change goes into BOTH copies; fw-tools.sh apply refuses a candidate whose forward chains differ.
+	# p6-ops 9.5 says priority -5 on both hooks: at -5 an accept here ends only this chain, so Docker's rules and inet ctrlz still
+	# judge the packet afterwards. The bridge names are fixed in docker-compose.yml (package DF). docker0 is not a Compose
+	# network, and any other br-* (a `docker network create`, an e2e project) is not ours either: nothing may be started from
+	# them, so they have drops and no allows. The policy is drop as in 9.5: what no row below names is not forwarded, with or
+	# without Docker's own chains (a flushed iptables, `iptables -P FORWARD ACCEPT` while debugging).
+	chain forward {
+		type filter hook forward priority -10; policy drop;
+		# The IP-options drop first, as in inet ctrlz (this table must hold without the other).
+		iifname != "lo" meta nfproto ipv4 meta l4proto tcp ip hdrlength != 5 limit rate 6/minute burst 20 packets log prefix "cz-drop-ipopts "
+		iifname != "lo" meta nfproto ipv4 meta l4proto tcp ip hdrlength != 5 counter drop
+		ct state established,related accept
+		# Traffic inside one bridge passes (it reaches this hook only when br_netfilter is loaded).
+		iifname "br-cz-ingress" oifname "br-cz-ingress" accept
+		iifname "br-cz-hubin" oifname "br-cz-hubin" accept
+		iifname "br-cz-web" oifname "br-cz-web" accept
+		iifname "br-cz-app" oifname "br-cz-app" accept
+		iifname "br-cz-egress" oifname "br-cz-egress" accept
+		iifname "br-cz-vkapi" oifname "br-cz-vkapi" accept
+		iifname "br-cz-vkadm" oifname "br-cz-vkadm" accept
+		iifname "br-cz-backend" oifname "br-cz-backend" accept
+		# The host is not a router between its two wires. ip_forward is 1 for Docker, and a host on the /27 must not reach the
+		# provider's private network through this one (or the reverse), whatever state Docker's chains are in.
+		iifname { "%%UPLINK_IF%%", "%%PRIV_IF%%" } oifname { "%%UPLINK_IF%%", "%%PRIV_IF%%" } limit rate 6/minute burst 20 packets log prefix "cz-drop-wire-to-wire "
+		iifname { "%%UPLINK_IF%%", "%%PRIV_IF%%" } oifname { "%%UPLINK_IF%%", "%%PRIV_IF%%" } counter drop
+		# The internal bridges stay closed on their own, without Docker's chains: nothing from outside the bridges may start a
+		# connection into one, apart from a published port (DNAT). Postgres, ClickHouse and Valkey sit behind this when Docker's
+		# tables are gone (a flushed ruleset, a restart race) and the host still forwards (ip_forward=1) for a neighbour on %%PRIV_IF%%.
+		oifname "br-*" iifname != "br-*" ct status & dnat == 0 ct state new limit rate 6/minute burst 20 packets log prefix "cz-drop-into-bridge "
+		oifname "br-*" iifname != "br-*" ct status & dnat == 0 ct state new counter drop
+		oifname "docker0" iifname != "docker0" ct status & dnat == 0 ct state new limit rate 6/minute burst 20 packets log prefix "cz-drop-into-docker0 "
+		oifname "docker0" iifname != "docker0" ct status & dnat == 0 ct state new counter drop
+		iifname "br-*" ct state invalid limit rate 6/minute burst 20 packets log prefix "cz-drop-forward-invalid "
+		iifname "br-*" ct state invalid counter drop
+		# A published port, from the outside: the same two doors as inet ctrlz (80 and 443 into caddy, 9443 into the hub), named
+		# here because the policy is drop. The destination bridge is bound here, so a port published later by a stray container
+		# reaches nothing. The 9443 sources are limited here too, by (interface, address) as in inet ctrlz, so that this table
+		# alone does not open the hub door to every address when inet ctrlz is gone.
+		iifname { "%%UPLINK_IF%%", "%%PRIV_IF%%" } oifname "br-cz-ingress" ct status dnat meta l4proto tcp ct original proto-dst { 80, 443 } counter accept
+		iifname "%%UPLINK_IF%%" oifname "br-cz-hubin" ip saddr @nodes_pub4 ct status dnat meta l4proto tcp ct original proto-dst 9443 counter accept
+		iifname "%%PRIV_IF%%" oifname "br-cz-hubin" ip saddr @nodes_prv4 ct status dnat meta l4proto tcp ct original proto-dst 9443 counter accept
+		# docker0: no allow at all.
+		iifname "docker0" limit rate 6/minute burst 20 packets log prefix "cz-drop-docker0 "
+		iifname "docker0" counter drop
+		# ingress (caddy): no new connection at all. Visitors arrive by DNAT from the outside, and their replies are established.
+		iifname "br-cz-ingress" limit rate 6/minute burst 20 packets log prefix "cz-drop-ingress "
+		iifname "br-cz-ingress" counter drop
+		# hub_ingress (the hub, which parses hostile node input and mounts the CA keys): it may start TCP 853 and 443 to the nodes'
+		# addresses and nowhere else. The special-purpose drop comes first, with `hub_targets4` as its only exception, so that
+		# Caddy through the DNAT hairpin (%%CADDY_BRIDGE4%%:443), the provider's %%PRV_NET4%%, link-local and metadata stay shut even
+		# if a later edit widens the allow rule. IPv6 is dropped whole: the hub dials the nodes' IPv4 advertised addresses only,
+		# and a node with an IPv6 DNS address needs its own entry in a v6 set first.
+		iifname "br-cz-hubin" meta nfproto ipv6 limit rate 6/minute burst 20 packets log prefix "cz-drop-hubin6 "
+		iifname "br-cz-hubin" meta nfproto ipv6 counter drop
+		iifname "br-cz-hubin" ip daddr @special4 ip daddr != @hub_targets4 limit rate 6/minute burst 20 packets log prefix "cz-drop-hubin-special4 "
+		iifname "br-cz-hubin" ip daddr @special4 ip daddr != @hub_targets4 counter drop
+		iifname "br-cz-hubin" ip daddr @hub_targets4 tcp dport { 853, 443 } counter accept
+		iifname "br-cz-hubin" ip daddr { %%NODE1_MAIN4%%, %%NODE2_MAIN4%%, %%NODE1_FREE4%%, %%NODE2_FREE4%% } tcp dport 53 counter accept
+  iifname "br-cz-hubin" ip daddr { %%NODE1_PROXY4%%, %%NODE2_PROXY4%% } tcp dport 443 counter accept
+		iifname "br-cz-hubin" limit rate 6/minute burst 20 packets log prefix "cz-drop-hubin "
+		iifname "br-cz-hubin" counter drop
+		# egress (the worker): never to the special-purpose ranges (private, shared, link-local, loopback, benchmark, multicast,
+		# reserved). The worker has no egress proxy on this install and the host's only resolver is 127.0.0.1, which a container
+		# cannot reach as such, so there is no exception.
+		iifname "br-cz-egress" ip daddr @special4 limit rate 6/minute burst 20 packets log prefix "cz-drop-egress-special4 "
+		iifname "br-cz-egress" ip daddr @special4 counter drop
+		iifname "br-cz-egress" ip6 daddr @special6 limit rate 6/minute burst 20 packets log prefix "cz-drop-egress-special6 "
+		iifname "br-cz-egress" ip6 daddr @special6 counter drop
+		iifname "br-cz-egress" meta l4proto { tcp, udp } th dport 53 counter accept
+		iifname "br-cz-egress" tcp dport { 443, 853 } counter accept
+		iifname "br-cz-egress" limit rate 6/minute burst 20 packets log prefix "cz-drop-egress "
+		iifname "br-cz-egress" counter drop
+		# web, app, vk_api, vk_admin, backend, and every br-* this file does not name: nothing leaves their own bridge. They have
+		# no default route and Docker's DOCKER-INTERNAL chain drops them too; this row is ours, so it stands alone.
+		iifname "br-*" limit rate 6/minute burst 20 packets log prefix "cz-drop-bridge "
+		iifname "br-*" counter drop
+		# Everything else (an unnamed wire-to-bridge flow, a new connection with no row above) is the policy, with a log line.
+		limit rate 6/minute burst 20 packets log prefix "cz-drop-forward "
+		counter drop
+	}
+}
+
+table inet ctrlz_panel {
+	# The same two node sets as inet ctrlz, copied here (a named set belongs to one table), so that this table alone also keeps
+	# the host closed: `nft delete table inet ctrlz`, or a tool that removes tables it does not know, must not open 9443 to the
+	# internet or the host's resolver and chrony. Change both copies together; the drift check compares both tables.
+	set nodes_pub4 {
+		type ipv4_addr
+		elements = { %%NODE1_MAIN4%%, %%NODE2_MAIN4%% }
+	}
+	set nodes_prv4 {
+		type ipv4_addr
+		elements = { %%NODE1_PRV4%%, %%NODE2_PRV4%% }
+	}
+	# IANA special-purpose ranges (RFC 6890 and its updates), one set per family, used by egress and hub_ingress below. Nothing a
+	# container starts may reach them, except what a rule names ahead of the drop. auto-merge, because the prefixes overlap
+	# (2001::/23 holds 2001::/32 and 2001:db8::/32; ::/96 holds ::/128). IPv6 holds every prefix that embeds an IPv4 address
+	# (::/96, ::ffff:0:0/96, 64:ff9b::/96, 64:ff9b:1::/48, 2002::/16, Teredo 2001::/32), so a NAT64 or 6to4 address cannot name a
+	# private IPv4 host. br-cz-egress has no IPv6 today; the set is ready for the day it has.
+	set special4 {
+		type ipv4_addr
+		flags interval
+		auto-merge
+		elements = {
+			0.0.0.0/8, 10.0.0.0/8, 100.64.0.0/10, 127.0.0.0/8, 169.254.0.0/16, 172.16.0.0/12,
+			192.0.0.0/24, 192.0.2.0/24, 192.88.99.0/24, 192.168.0.0/16, 198.18.0.0/15,
+			198.51.100.0/24, 203.0.113.0/24, 224.0.0.0/4, 240.0.0.0/4
+		}
+	}
+	set special6 {
+		type ipv6_addr
+		flags interval
+		auto-merge
+		elements = {
+			::/96, ::ffff:0:0/96, 64:ff9b::/96, 64:ff9b:1::/48, 100::/64,
+			2001::/23, 2001:db8::/32, 2002::/16, 3fff::/20, 5f00::/16,
+			fc00::/7, fe80::/10, fec0::/10, ff00::/8
+		}
+	}
+	# What hub_ingress may dial: the nodes' DNS addresses, which is all the hub probes (internal/hub/hubprobe takes
+	# nodes.dns_advertised_ip). The nodes' private addresses are not here: the hub never dials them, and its traffic to them
+	# leaves %%PRIV_IF%% masqueraded as %%PANEL_PRV4%%, the panel's own private address, which a node firewall trusts as the panel. Add a
+	# private address only when the hub code dials it and the node file lists it in `probes` (p6-ops 9.5).
+	set hub_targets4 {
+		type ipv4_addr
+		elements = { %%NODE1_MAIN4%%, %%NODE2_MAIN4%% }
+	}
+
+	# Priority -5 on both hooks, as p6-ops 9.5 says. An accept here ends only this chain, so Docker's rules and inet ctrlz still
+	# judge the packet afterwards. The bridge names are fixed in docker-compose.yml (package DF). docker0 is not a Compose
+	# network, and any other br-* (a `docker network create`, an e2e project) is not ours either: nothing may be started from
+	# them, so they have drops and no allows. The policy is drop as in 9.5: what no row below names is not forwarded, with or
+	# without Docker's own chains (a flushed iptables, `iptables -P FORWARD ACCEPT` while debugging).
+	chain forward {
+		type filter hook forward priority -5; policy drop;
+		# The IP-options drop first, as in inet ctrlz (this table must hold without the other).
+		iifname != "lo" meta nfproto ipv4 meta l4proto tcp ip hdrlength != 5 limit rate 6/minute burst 20 packets log prefix "cz-drop-ipopts "
+		iifname != "lo" meta nfproto ipv4 meta l4proto tcp ip hdrlength != 5 counter drop
+		ct state established,related accept
+		# Traffic inside one bridge passes (it reaches this hook only when br_netfilter is loaded).
+		iifname "br-cz-ingress" oifname "br-cz-ingress" accept
+		iifname "br-cz-hubin" oifname "br-cz-hubin" accept
+		iifname "br-cz-web" oifname "br-cz-web" accept
+		iifname "br-cz-app" oifname "br-cz-app" accept
+		iifname "br-cz-egress" oifname "br-cz-egress" accept
+		iifname "br-cz-vkapi" oifname "br-cz-vkapi" accept
+		iifname "br-cz-vkadm" oifname "br-cz-vkadm" accept
+		iifname "br-cz-backend" oifname "br-cz-backend" accept
+		# The host is not a router between its two wires. ip_forward is 1 for Docker, and a host on the /27 must not reach the
+		# provider's private network through this one (or the reverse), whatever state Docker's chains are in.
+		iifname { "%%UPLINK_IF%%", "%%PRIV_IF%%" } oifname { "%%UPLINK_IF%%", "%%PRIV_IF%%" } limit rate 6/minute burst 20 packets log prefix "cz-drop-wire-to-wire "
+		iifname { "%%UPLINK_IF%%", "%%PRIV_IF%%" } oifname { "%%UPLINK_IF%%", "%%PRIV_IF%%" } counter drop
+		# The internal bridges stay closed on their own, without Docker's chains: nothing from outside the bridges may start a
+		# connection into one, apart from a published port (DNAT). Postgres, ClickHouse and Valkey sit behind this when Docker's
+		# tables are gone (a flushed ruleset, a restart race) and the host still forwards (ip_forward=1) for a neighbour on %%PRIV_IF%%.
+		oifname "br-*" iifname != "br-*" ct status & dnat == 0 ct state new limit rate 6/minute burst 20 packets log prefix "cz-drop-into-bridge "
+		oifname "br-*" iifname != "br-*" ct status & dnat == 0 ct state new counter drop
+		oifname "docker0" iifname != "docker0" ct status & dnat == 0 ct state new limit rate 6/minute burst 20 packets log prefix "cz-drop-into-docker0 "
+		oifname "docker0" iifname != "docker0" ct status & dnat == 0 ct state new counter drop
+		iifname "br-*" ct state invalid limit rate 6/minute burst 20 packets log prefix "cz-drop-forward-invalid "
+		iifname "br-*" ct state invalid counter drop
+		# A published port, from the outside: the same two doors as inet ctrlz (80 and 443 into caddy, 9443 into the hub), named
+		# here because the policy is drop. The destination bridge is bound here, so a port published later by a stray container
+		# reaches nothing. The 9443 sources are limited here too, by (interface, address) as in inet ctrlz, so that this table
+		# alone does not open the hub door to every address when inet ctrlz is gone.
+		iifname { "%%UPLINK_IF%%", "%%PRIV_IF%%" } oifname "br-cz-ingress" ct status dnat meta l4proto tcp ct original proto-dst { 80, 443 } counter accept
+		iifname "%%UPLINK_IF%%" oifname "br-cz-hubin" ip saddr @nodes_pub4 ct status dnat meta l4proto tcp ct original proto-dst 9443 counter accept
+		iifname "%%PRIV_IF%%" oifname "br-cz-hubin" ip saddr @nodes_prv4 ct status dnat meta l4proto tcp ct original proto-dst 9443 counter accept
+		# docker0: no allow at all.
+		iifname "docker0" limit rate 6/minute burst 20 packets log prefix "cz-drop-docker0 "
+		iifname "docker0" counter drop
+		# ingress (caddy): no new connection at all. Visitors arrive by DNAT from the outside, and their replies are established.
+		iifname "br-cz-ingress" limit rate 6/minute burst 20 packets log prefix "cz-drop-ingress "
+		iifname "br-cz-ingress" counter drop
+		# hub_ingress (the hub, which parses hostile node input and mounts the CA keys): it may start TCP 853 and 443 to the nodes'
+		# addresses and nowhere else. The special-purpose drop comes first, with `hub_targets4` as its only exception, so that
+		# Caddy through the DNAT hairpin (%%CADDY_BRIDGE4%%:443), the provider's %%PRV_NET4%%, link-local and metadata stay shut even
+		# if a later edit widens the allow rule. IPv6 is dropped whole: the hub dials the nodes' IPv4 advertised addresses only,
+		# and a node with an IPv6 DNS address needs its own entry in a v6 set first.
+		iifname "br-cz-hubin" meta nfproto ipv6 limit rate 6/minute burst 20 packets log prefix "cz-drop-hubin6 "
+		iifname "br-cz-hubin" meta nfproto ipv6 counter drop
+		iifname "br-cz-hubin" ip daddr @special4 ip daddr != @hub_targets4 limit rate 6/minute burst 20 packets log prefix "cz-drop-hubin-special4 "
+		iifname "br-cz-hubin" ip daddr @special4 ip daddr != @hub_targets4 counter drop
+		iifname "br-cz-hubin" ip daddr @hub_targets4 tcp dport { 853, 443 } counter accept
+		iifname "br-cz-hubin" ip daddr { %%NODE1_MAIN4%%, %%NODE2_MAIN4%%, %%NODE1_FREE4%%, %%NODE2_FREE4%% } tcp dport 53 counter accept
+  iifname "br-cz-hubin" ip daddr { %%NODE1_PROXY4%%, %%NODE2_PROXY4%% } tcp dport 443 counter accept
+		iifname "br-cz-hubin" limit rate 6/minute burst 20 packets log prefix "cz-drop-hubin "
+		iifname "br-cz-hubin" counter drop
+		# egress (the worker): never to the special-purpose ranges (private, shared, link-local, loopback, benchmark, multicast,
+		# reserved). The worker has no egress proxy on this install and the host's only resolver is 127.0.0.1, which a container
+		# cannot reach as such, so there is no exception.
+		iifname "br-cz-egress" ip daddr @special4 limit rate 6/minute burst 20 packets log prefix "cz-drop-egress-special4 "
+		iifname "br-cz-egress" ip daddr @special4 counter drop
+		iifname "br-cz-egress" ip6 daddr @special6 limit rate 6/minute burst 20 packets log prefix "cz-drop-egress-special6 "
+		iifname "br-cz-egress" ip6 daddr @special6 counter drop
+		iifname "br-cz-egress" meta l4proto { tcp, udp } th dport 53 counter accept
+		iifname "br-cz-egress" tcp dport { 443, 853 } counter accept
+		iifname "br-cz-egress" limit rate 6/minute burst 20 packets log prefix "cz-drop-egress "
+		iifname "br-cz-egress" counter drop
+		# web, app, vk_api, vk_admin, backend, and every br-* this file does not name: nothing leaves their own bridge. They have
+		# no default route and Docker's DOCKER-INTERNAL chain drops them too; this row is ours, so it stands alone.
+		iifname "br-*" limit rate 6/minute burst 20 packets log prefix "cz-drop-bridge "
+		iifname "br-*" counter drop
+		# Everything else (an unnamed wire-to-bridge flow, a new connection with no row above) is the policy, with a log line.
+		limit rate 6/minute burst 20 packets log prefix "cz-drop-forward "
+		counter drop
+	}
+
+	# Policy drop, as in 9.5: this table is the host's filter of what arrives from outside as well as of what the bridges start.
+	# Its outside rows are those of inet ctrlz, so either table alone keeps the host closed (`nft delete table inet ctrlz` is a
+	# natural step after reading 9.5, and the drift check needs up to a minute to put the table back).
+	chain input {
+		type filter hook input priority -5; policy drop;
+		# The IP-options drop first, before the established rule and every accept (see inet ctrlz).
+		iifname != "lo" meta nfproto ipv4 meta l4proto tcp ip hdrlength != 5 limit rate 6/minute burst 20 packets log prefix "cz-drop-ipopts "
+		iifname != "lo" meta nfproto ipv4 meta l4proto tcp ip hdrlength != 5 counter drop
+		iif "lo" accept
+		ct state established,related accept
+		ct state invalid drop
+		# Neighbour discovery: conntrack never counts it as a reply, and without it no IPv6 client reaches a container.
+		iifname "br-cz-*" ip6 hoplimit 255 icmpv6 type { nd-neighbor-solicit, nd-neighbor-advert } counter accept
+		# Containers on an IPv6 bridge send a router solicitation (type 133) at start. This host advertises nothing to them (Docker
+		# gives them static addresses), so the drop is the right answer; it goes without a log line only so that it does not drown
+		# the cz-drop-bridge-to-host lines, which are the diagnostics of this host.
+		iifname "br-*" icmpv6 type nd-router-solicit counter drop
+		iifname "docker0" icmpv6 type nd-router-solicit counter drop
+		# A container may start nothing else toward this host. Anything a container really needs from the host is named above
+		# this line, with a comment saying who needs it and why. docker0 and a br-* this file does not name have no allow, not
+		# even neighbour discovery.
+		iifname "br-cz-*" limit rate 6/minute burst 20 packets log prefix "cz-drop-bridge-to-host "
+		iifname "br-cz-*" counter drop
+		iifname "docker0" limit rate 6/minute burst 20 packets log prefix "cz-drop-docker0-to-host "
+		iifname "docker0" counter drop
+		iifname "br-*" limit rate 6/minute burst 20 packets log prefix "cz-drop-otherbridge-to-host "
+		iifname "br-*" counter drop
+		# The outside rows, the same as in inet ctrlz (see the comments there). Anything not named is the policy.
+		ip protocol icmp icmp type { echo-request, destination-unreachable, time-exceeded, parameter-problem } accept
+		icmpv6 type { destination-unreachable, packet-too-big, time-exceeded, parameter-problem, echo-request } accept
+		ip6 hoplimit 255 icmpv6 type { nd-neighbor-solicit, nd-neighbor-advert } accept
+		ip6 saddr fe80::/10 ip6 hoplimit 1 icmpv6 type { mld-listener-query, mld-listener-report, mld-listener-done, mld2-listener-report } accept
+		iifname "%%UPLINK_IF%%" ether saddr $uplink6_router_mac ip6 saddr $uplink6_router_ll ip6 hoplimit 255 icmpv6 type nd-router-advert counter accept
+		iifname "%%UPLINK_IF%%" ether saddr $uplink6_router_mac ip6 saddr $uplink6_router_ll ip6 daddr fe80::/10 udp sport 547 udp dport 546 counter accept
+		iifname { "%%UPLINK_IF%%", "%%PRIV_IF%%" } tcp dport { 22, 80, 443 } accept
+		iifname "%%UPLINK_IF%%" ip saddr @nodes_pub4 tcp dport { 9443, 4460 } accept
+		iifname "%%PRIV_IF%%" ip saddr @nodes_prv4 tcp dport { 9443, 4460 } accept
+		iifname "%%UPLINK_IF%%" ip saddr @nodes_pub4 udp dport 123 accept
+		iifname "%%PRIV_IF%%" ip saddr @nodes_prv4 udp dport 123 accept
+		limit rate 6/minute burst 20 packets log prefix "cz-drop-host-input "
+		counter drop
+	}
+}
