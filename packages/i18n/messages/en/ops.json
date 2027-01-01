@@ -201,8 +201,8 @@
         "text": "Names still resolve, but signature dates are ignored. Bring a new root zone, or restore the route out of the node."
       },
       "host_filter": {
-        "title": "A packet filter on a node may block DNS",
-        "text": "List the rules of the host and remove the one that touches the DNS address; the runbook has the steps."
+        "title": "A packet filter on a node may block its traffic",
+        "text": "A rule of the node's host reaches the node's traffic, or the node could not read the host's rules. The node's journal says which, and names the chain of a rule it found. Follow the steps of Packet filter on a node host in the node runbook."
       },
       "cert_renew_failed": {
         "title": "Renewing the {name} certificate keeps failing",

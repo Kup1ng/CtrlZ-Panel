@@ -3,6 +3,7 @@ package restore
 import (
 	"errors"
 	"fmt"
+	"strings"
 	"testing"
 	"time"
 
@@ -71,6 +72,10 @@ func TestChooseRefusals(t *testing.T) {
 		_, err := Choose(c.in)
 		if c.want == nil && err != nil || c.want != nil && !errors.Is(err, c.want) {
 			t.Errorf("%s: %v", name, err)
+		}
+		// The refusal of a target that the running server may simply not have archived yet says so (T407-backup-C5).
+		if c.want == ErrAfterNewest && err != nil && !strings.Contains(err.Error(), "wait two minutes and try again") {
+			t.Errorf("%s: the refusal gives no way on: %v", name, err)
 		}
 	}
 }

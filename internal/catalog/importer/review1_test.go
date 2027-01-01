@@ -380,8 +380,17 @@ func TestRestoreChangesNothingWhenItCannotBuild(t *testing.T) {
 	if a.State != revAccepted || a.DecidedBy != by || b.State != revRejected {
 		t.Fatalf("after the restore: good %s by %v, bad %s", a.State, a.DecidedBy, b.State)
 	}
-	if got := r.db.versions[v]; got == nil || got.Trigger != TriggerRestore {
+	got := r.db.versions[v]
+	if got == nil || got.Trigger != TriggerRestore {
 		t.Fatalf("the released version: %+v", got)
+	}
+	// The update pages read this mark (p6-ops 6.2 item 5), and it is no input: the next build finds nothing changed. Mutations: pair not set;
+	// Pair left in by withoutSwap.
+	if !docOf(*got).Pair {
+		t.Fatalf("a restore of the pair is not marked: %s", got.Inputs)
+	}
+	if res, _, err := r.cat.maybeBuild(ctx, buildPlan{trigger: TriggerSchedule}); err != nil || res != builtNothing {
+		t.Fatalf("a build after the restore: %v %v", res, err)
 	}
 }
 

@@ -165,14 +165,15 @@ func (r *RealRig) amcheckAndCounts(ctx context.Context) (map[string]int, error) 
 // rehearsal. A rig with no source of facts, and facts that cannot judge the target, answer ErrPartial there, so a record is never good on the first half alone; check 9
 // still runs after such a partial 5 (needs/satisfied).
 func (r *RealRig) auditHeads(ctx context.Context) (map[string]int, error) {
+	upTo := r.headsUpTo()
 	var heads []catalog.Line
 	for _, l := range r.Lines {
 		if l.Kind != catalog.KindHead || l.Head == nil || l.Head.AuditID < 1 {
 			continue
 		}
-		if !r.Target.IsZero() {
+		if !upTo.IsZero() {
 			t, err := time.Parse(catalog.TimeLayout, l.Time)
-			if err != nil || t.After(r.Target) {
+			if err != nil || t.After(upTo) {
 				continue
 			}
 		}
@@ -218,6 +219,18 @@ func (r *RealRig) auditHeads(ctx context.Context) (map[string]int, error) {
 		return facts, err
 	}
 	return facts, nil
+}
+
+// headsUpTo is the newest time of a head line that the recovered database must hold: the target; for a point restore the start of the
+// base, because recovery stops where the base becomes consistent, a little before the end the operator names, and a head written while
+// the backup ran may or may not be in it.
+func (r *RealRig) headsUpTo() time.Time {
+	if r.Plan.Point {
+		if t, err := time.Parse(catalog.TimeLayout, r.Plan.Base.StartTime); err == nil {
+			return t
+		}
+	}
+	return r.Target
 }
 
 // cut reports whether a head line lies in a part of the chain that a LATER restore cut away, so that the recovered audit log of this target has no such row. It is the

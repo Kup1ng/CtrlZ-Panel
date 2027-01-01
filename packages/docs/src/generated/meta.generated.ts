@@ -3918,6 +3918,11 @@ export const PAGE_META: Readonly<Record<string, PageMeta>> = {
         "depth": 3,
         "text": "به‌کار بردن مجموعه",
         "id": "os-debs-use"
+      },
+      {
+        "depth": 2,
+        "text": "بستهٔ Unbound",
+        "id": "unbound"
       }
     ]
   },
@@ -4003,6 +4008,11 @@ export const PAGE_META: Readonly<Record<string, PageMeta>> = {
         "depth": 3,
         "text": "Use the set",
         "id": "os-debs-use"
+      },
+      {
+        "depth": 2,
+        "text": "The Unbound bundle",
+        "id": "unbound"
       }
     ]
   },
@@ -4553,6 +4563,11 @@ export const PAGE_META: Readonly<Record<string, PageMeta>> = {
         "depth": 2,
         "text": "تا کی نگه داشته می‌شود",
         "id": "retention"
+      },
+      {
+        "depth": 3,
+        "text": "وقتی ساعت غلط بوده است",
+        "id": "clock"
       }
     ]
   },
@@ -4623,6 +4638,11 @@ export const PAGE_META: Readonly<Record<string, PageMeta>> = {
         "depth": 2,
         "text": "How long it is kept",
         "id": "retention"
+      },
+      {
+        "depth": 3,
+        "text": "After the clock was wrong",
+        "id": "clock"
       }
     ]
   },
@@ -4663,6 +4683,11 @@ export const PAGE_META: Readonly<Record<string, PageMeta>> = {
         "depth": 2,
         "text": "چه چیزی بازیابی نمی‌شود",
         "id": "facts"
+      },
+      {
+        "depth": 3,
+        "text": "بازیابی بدون واقعیت‌ها",
+        "id": "no-facts"
       },
       {
         "depth": 2,
@@ -4723,6 +4748,11 @@ export const PAGE_META: Readonly<Record<string, PageMeta>> = {
         "depth": 2,
         "text": "What a restore does not bring back",
         "id": "facts"
+      },
+      {
+        "depth": 3,
+        "text": "A restore with no facts",
+        "id": "no-facts"
       },
       {
         "depth": 2,

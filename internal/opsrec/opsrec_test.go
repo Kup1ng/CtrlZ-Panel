@@ -92,6 +92,7 @@ func TestConditionsOneFaultOneAlert(t *testing.T) {
 		{"recipients changed", func(f *Facts) { f.Status.RecipientsChangedAt = "2026-12-10T01:00:00Z" }, AlertRecipientsChanged},
 		{"verify failed", func(f *Facts) { f.Status.VerifyOK = ptr(false) }, AlertVerifyFailed},
 		{"a segment differs", func(f *Facts) { f.Status.Conflicts = 1 }, AlertVerifyFailed},
+		{"retention held back", func(f *Facts) { f.Status.RetentionHeld = true }, AlertVerifyFailed},
 		{"the audit chain broke", func(f *Facts) { f.Status.AuditOK = ptr(false) }, AlertAuditChainBroken},
 		{"a head was not signed", func(f *Facts) { f.Status.HeadUnsigned = true }, AlertAuditChainBroken},
 		{"never acknowledged", func(f *Facts) { f.Status.AckedAt, f.Status.CompleteSetAt = "", "" }, AlertNoOffsite},
@@ -214,5 +215,26 @@ func TestARowThatDoesNotDecodeHoldsTheStaleAlertAtOnce(t *testing.T) {
 	// A fresh row that does not read is not silence either: its age is the age of the last write (P7B6-r1-18).
 	if got := Conditions(Facts{Now: now, StatusAt: now}); len(got) != 1 || got[0] != AlertStatusStale {
 		t.Fatalf("%v", got)
+	}
+}
+
+// A window that ends later than now (the end of a base a clock running ahead dated, when there is no other) is not believed: the newest
+// wal line says whether WAL still comes. Mutations: the future window taken as fresh; always late.
+func TestAWindowDatedAheadIsNotBelieved(t *testing.T) {
+	f := healthy()
+	f.Status.WindowTo = "2027-02-01T00:00:00Z"
+	f.Status.Newest = map[string]Newest{"wal": {At: "2026-12-10T11:55:00Z"}}
+	if got := Conditions(f); len(got) != 0 {
+		t.Errorf("WAL that comes: %v", got)
+	}
+	for _, at := range []string{"2026-12-08T11:55:00Z", "2027-02-01T00:00:00Z"} {
+		f.Status.Newest = map[string]Newest{"wal": {At: at}}
+		if got := Conditions(f); len(got) != 1 || got[0] != AlertWALLate {
+			t.Errorf("the newest wal line of %s: %v", at, got)
+		}
+	}
+	f.Status.Newest = nil
+	if got := Conditions(f); len(got) != 1 || got[0] != AlertWALLate {
+		t.Errorf("no wal line: %v", got)
 	}
 }

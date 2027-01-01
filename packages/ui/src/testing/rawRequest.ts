@@ -55,6 +55,26 @@ export function rawGet(
 }
 
 /**
+ * The status and the header lines of an answer, read as soon as they are there; the body is not waited for. For an answer whose sender closes
+ * its socket while the request is still arriving: the headers come, and the body may be cut, which rawGet rejects.
+ */
+export function rawHead(origin: string, rawPath: string, headers: Record<string, string> = {}): Promise<Omit<RawResponse, "body">> {
+  const url = new URL(origin);
+  const send = url.protocol === "https:" ? httpsRequest : httpRequest;
+  return new Promise((resolve, reject) => {
+    const req = send({host: url.hostname, port: url.port || undefined, path: rawPath, headers, rejectUnauthorized: false}, (res) => {
+      const lines: {name: string; value: string}[] = [];
+      for (let i = 0; i < res.rawHeaders.length; i += 2) lines.push({name: res.rawHeaders[i]!, value: res.rawHeaders[i + 1]!});
+      res.on("error", () => {}); // the cut body, and our own destroy
+      resolve({status: res.statusCode ?? 0, headersArray: () => lines});
+      req.destroy();
+    });
+    req.on("error", reject);
+    req.end();
+  });
+}
+
+/**
  * A POST that announces `announced` bytes, sends `sent` of them and then waits (merge-r3-5): how the edge ends a body that is never finished.
  * Resolves with how it ended ("answered <status>", "reset" or "open" when nothing happened within `limitMs`), the status and the header lines
  * of an answer (merge-r4-6: the status is part of what the edge promises), and never rejects.

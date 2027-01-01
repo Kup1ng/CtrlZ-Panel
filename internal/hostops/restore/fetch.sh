@@ -1,7 +1,8 @@
 #!/bin/sh
 # fetch.sh %f %p: the restore_command of the recovery container (p7-admin-ops 9.6 step 5). The container has no network and no key.
 # It asks the host's feeder for the file by writing its name in req/, and waits for the decrypted copy in out/ (a tmpfs the host
-# writes) or for `<name>.none`, which means the repository has no such file and recovery is to end there.
+# writes) or for `<name>.none`, which means there is no such file to be had: recovery ends there or, with a target that it has not reached,
+# PostgreSQL refuses. The host says `.none` for a lost file only where that is right (Feeder.absent).
 #
 # PostgreSQL reads the exit status: 1 means "the archive does not have this file", and recovery then ends and promotes. A status above
 # 125 is fatal and recovery stops. Only `.none` may answer 1. A late or dead feeder, a request that cannot be written and a copy that

@@ -34,6 +34,7 @@ The panel server and the other node use these ports too. Every 5 seconds the pan
 - A rule that closes a port to your users only is seen by nobody. Check from the network of a user.
 - Make these rules at your provider, not on the node. The node looks for packet filter rules of the host on its ports and raises an alert for most of them. It does not see every form of rule, so no alert does not prove there is none.
 - Let the node send ICMP. The "port unreachable" answer on UDP 443 is ICMP.
+- The node table is for a firewall that lets replies in by itself. On one that keeps no state, also let in replies to ports 10240 to 41999, TCP and UDP: the connections and lookups that the node opens itself start from these ports.
 
 The node also opens connections of its own: to the panel (TCP 9443, TCP 4460 and UDP 123), to DNS servers, to the sites it redirects and the exits of your locations, and to the other node. If your provider filters outgoing traffic, leave these open.
 

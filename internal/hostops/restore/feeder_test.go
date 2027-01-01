@@ -2,6 +2,7 @@ package restore
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -9,6 +10,7 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+	"time"
 
 	"filippo.io/age"
 
@@ -259,5 +261,112 @@ func TestFeederRemovesALinkedRequestAsALink(t *testing.T) {
 	}
 	if _, err := os.Lstat(filepath.Join(r.dir, "req", "000000010000000000000003")); !os.IsNotExist(err) {
 		t.Fatalf("the link stayed: %v", err)
+	}
+}
+
+// drop removes the object of a line and keeps the line, as retention does.
+func (r *feedRig) drop(t *testing.T, i int) {
+	t.Helper()
+	if err := os.Remove(filepath.Join(r.repo, "wal", "00000001", r.lines[i].Name)); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// A line whose object is gone is answered `.none` only past what a recovery with a target was proven to read: the run 53077206699 had a
+// point restore whose PostgreSQL read ahead past the end of the base, into WAL that was removed, and the feeder failed the restore.
+func TestFeederAMissingObjectEndsOnlyARecoveryThatCanStillEndRight(t *testing.T) {
+	base := catalog.Line{Timeline: 1}
+	first := []string{segName(1, 3)}
+	at := time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)
+	for _, c := range []struct {
+		name string
+		plan Plan
+		ends bool // `.none`; otherwise the run fails
+	}{
+		{"point, past the base", Plan{Timeline: 1, Base: base, Target: at, Point: true, Needed: first}, true},
+		{"to a time, past the segment of the target", Plan{Timeline: 1, Base: base, Target: at, Needed: first}, true},
+		{"to a time, before the target", Plan{Timeline: 1, Base: base, Target: at, Needed: []string{segName(1, 3), segName(1, 4)}}, false},
+		{"point, inside the base", Plan{Timeline: 1, Base: base, Target: at, Point: true, Needed: []string{segName(1, 4)}}, false},
+		// No target, so PostgreSQL would promote whatever it has: a hole must never be the quiet end of the WAL.
+		{"to the end of the WAL, past what step 1 saw", Plan{Timeline: 1, Base: base, Needed: first}, false},
+		{"no plan", Plan{}, false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			r := newFeedRig(t, 3)
+			r.drop(t, 1)
+			f := r.feeder()
+			f.Plan = c.plan
+			// The segment before it is served; reading ahead into the hole fails nothing.
+			r.ask(t, segName(1, 3))
+			if _, err := f.Step(context.Background()); err != nil {
+				t.Fatalf("the segment before the hole: %v", err)
+			}
+			r.ask(t, segName(1, 4))
+			_, err := f.Step(context.Background())
+			_, none := r.out(segName(1, 4) + ".none")
+			if c.ends {
+				if err != nil || !none {
+					t.Fatalf("want `.none`: %v %v", none, err)
+				}
+				if len(f.lost) != 1 || f.lost[0] != segName(1, 4) {
+					t.Fatalf("a failed recovery would not be told: %v", f.lost)
+				}
+				return
+			}
+			if !errors.Is(err, ErrMissingWAL) || none {
+				t.Fatalf("want a loud stop: `.none` %v, %v", none, err)
+			}
+		})
+	}
+}
+
+// A history file that is gone: the base holds the one of its own timeline, one above the target only says that the number is taken, and
+// one between the two is needed.
+func TestFeederAMissingHistoryFileNeverFreesATimelineNumber(t *testing.T) {
+	r := newFeedRig(t, 1)
+	for _, tl := range []int{2, 3, 4} {
+		r.lines = append(r.lines, catalog.Line{N: int64(10 + tl), Kind: catalog.KindWAL, Name: fmt.Sprintf("%08X.history.zst.age", tl), Timeline: tl})
+	}
+	f := r.feeder()
+	f.Plan = Plan{Timeline: 3, Base: catalog.Line{Timeline: 2}, Target: time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)}
+	r.ask(t, "00000002.history")
+	r.ask(t, "00000004.history")
+	if _, err := f.Step(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := r.out("00000002.history.none"); !ok {
+		t.Fatal("the base's own copy is not left to PostgreSQL")
+	}
+	if b, ok := r.out("00000004.history"); !ok || b != "" {
+		t.Fatalf("a taken number: %q %v", b, ok)
+	}
+	if _, ok := r.out("00000004.history.none"); ok {
+		t.Fatal("a taken timeline number was given out again")
+	}
+	r.ask(t, "00000003.history")
+	if _, err := f.Step(context.Background()); !errors.Is(err, ErrMissingWAL) {
+		t.Fatalf("the target's history: %v", err)
+	}
+}
+
+// What an earlier recovery left in the feed would answer fetch.sh before the feeder does.
+func TestPrepareFeedRemovesTheAnswersOfAnEarlierRecovery(t *testing.T) {
+	feed := t.TempDir()
+	for _, n := range []string{"out/" + segName(1, 4) + ".none", "out/" + segName(1, 3), "req/" + segName(1, 5)} {
+		p := filepath.Join(feed, filepath.FromSlash(n))
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte("old"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := (Config{PGUID: -1}).prepareFeed(feed); err != nil {
+		t.Fatal(err)
+	}
+	for _, d := range []string{"req", "out"} {
+		if ents, err := os.ReadDir(filepath.Join(feed, d)); err != nil || len(ents) != 0 {
+			t.Fatalf("%s: %v %v", d, ents, err)
+		}
 	}
 }

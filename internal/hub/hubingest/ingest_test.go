@@ -4,13 +4,17 @@ import (
 	"context"
 	"errors"
 	"os"
+	"reflect"
+	"slices"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
+	"google.golang.org/protobuf/proto"
 
 	commonv1 "github.com/Kup1ng/CtrlZ-Shared/gen/ctrlz/common/v1"
 	telemetryv1 "github.com/Kup1ng/CtrlZ-Shared/gen/ctrlz/telemetry/v1"
+	"github.com/Kup1ng/CtrlZ-Shared/spool"
 
 	"github.com/Kup1ng/CtrlZ-Panel/internal/store"
 )
@@ -541,5 +545,103 @@ func TestAStreamOfABackedUpHubWritesTheStateRows(t *testing.T) {
 	w.in.stateOnce(context.Background())
 	if w.db.states["logs"].State != "stopped" || len(w.sink.raws()) != 1 || !w.alerted(store.HubAlertClickHouseDisk) {
 		t.Fatalf("the paused stream: %+v rows %d", w.db.states["logs"], len(w.sink.raws()))
+	}
+}
+
+// A7, the hub's half (p5-analytics 11, D55): what carries no identity is stored nowhere, whoever sends it. A Node writes no such row
+// (its own A7 test), so these are the words of a broken or a taken-over one. An all-zero id is a well-formed id that no Endpoint has; an
+// empty one is not an id at all.
+//
+// Mutations caught: the pair rule skipped for a row or a count with no identity (the reason of its refusal changes, and with an
+// Endpoint lookup that answered for the zero id it would be stored); a refused row ending the judging of the batch, so that the rows of
+// other accounts behind it are lost.
+func TestARowOrACountWithNoIdentityIsStoredNowhereAndTheRestOfItsBatchIs(t *testing.T) {
+	w := newWorld(t, nil)
+	none, zero := []byte{}, make([]byte, 16)
+	as := func(id []byte) func(*telemetryv1.LogRow) { return func(r *telemetryv1.LogRow) { r.EndpointId = id } }
+	at := ago(w, time.Minute)
+	// The rows with no identity stand between the two tenants' rows, so that a judge that stops at one loses tenant B's.
+	if a := w.sendLogs(node1, w.logBatch(1, w.row(epA, at, nil), w.row(epA, at, as(none)), w.row(epA, at, as(zero)), w.row(epB, at, nil))); !a.Durable {
+		t.Fatalf("ack %+v", a)
+	}
+	start := (w.clk.now().Unix() - 900) / 300 * 300
+	counter := func(id []byte) *telemetryv1.Counter {
+		return &telemetryv1.Counter{EndpointId: id, Protocol: commonv1.Protocol_PROTOCOL_UDP, Action: commonv1.Action_ACTION_BLOCK, Count: 1}
+	}
+	category := func(id []byte) *telemetryv1.CategoryCounter {
+		return &telemetryv1.CategoryCounter{EndpointId: id, Action: commonv1.Action_ACTION_BLOCK, TrafficCat: 5, Count: 1}
+	}
+	rows := &telemetryv1.CounterRows{
+		Counters:   []*telemetryv1.Counter{counter(epA[:]), counter(zero), counter(epB[:])},
+		Categories: []*telemetryv1.CategoryCounter{category(epA[:]), category(zero), category(epB[:])},
+	}
+	if a := w.sendCounters(node1, w.counterBatch(1, start, 300, rows)); !a.Durable {
+		t.Fatalf("ack %+v", a)
+	}
+	w.step(streamLogs)
+	w.step(streamCounters)
+
+	got := map[string][]uuid.UUID{}
+	for _, r := range w.sink.raws() {
+		got["log rows of "+r.tenant.String()] = append(got["log rows of "+r.tenant.String()], r.endpoint)
+	}
+	for _, c := range w.sink.counts() {
+		got["counts of "+c.tenant.String()] = append(got["counts of "+c.tenant.String()], c.endpoint)
+	}
+	for _, c := range w.sink.cats() {
+		got["categories of "+c.tenant.String()] = append(got["categories of "+c.tenant.String()], c.endpoint)
+	}
+	want := map[string][]uuid.UUID{}
+	for _, what := range []string{"log rows of ", "counts of ", "categories of "} {
+		want[what+tenA.String()] = []uuid.UUID{epA}
+		want[what+tenB.String()] = []uuid.UUID{epB}
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("stored %v, want one of each for each of the two Endpoints and nothing else: %v", got, want)
+	}
+	st := w.in.Stats()
+	// The empty id is refused by the row's own validator, the zero id by the pair rule: one log row, two counts.
+	if st["refused_"+rInvalid] != 1 || st["refused_"+rPair] != 3 {
+		t.Fatalf("stats %v", st)
+	}
+	if b := w.buckets(); len(b) != 0 {
+		t.Fatalf("a window was marked as lost for a count that names nobody: %v", b)
+	}
+}
+
+// An empty endpoint_id in a sealed counters batch is a different case from the ones above: the batch is judged whole before one of its
+// items is used (p5-analytics 3.2 step 3), so the good counts beside it are not stored either, and the window is marked as lost. No
+// honest Node can make such a file (the sealer refuses it), so it is forged here.
+//
+// Mutations caught: the hub storing the items of a batch that holds a count with no identity; the loss of such a batch left unmarked.
+func TestAForgedCounterBatchWithAnEmptyIdentityIsRefusedWholeAndItsWindowIsAGap(t *testing.T) {
+	good := &telemetryv1.Counter{EndpointId: epA[:], Protocol: commonv1.Protocol_PROTOCOL_UDP, Action: commonv1.Action_ACTION_BLOCK, Count: 1}
+	for name, rows := range map[string]*telemetryv1.CounterRows{
+		"counter":  {Counters: []*telemetryv1.Counter{good, {Protocol: commonv1.Protocol_PROTOCOL_UDP, Action: commonv1.Action_ACTION_BLOCK, Count: 1}}},
+		"category": {Counters: []*telemetryv1.Counter{good}, Categories: []*telemetryv1.CategoryCounter{{Action: commonv1.Action_ACTION_BLOCK, TrafficCat: 5, Count: 1}}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			w := newWorld(t, nil)
+			start := (w.clk.now().Unix() - 900) / 300 * 300
+			plain, err := proto.Marshal(rows)
+			if err != nil {
+				t.Fatal(err)
+			}
+			enc, sealed := forgeSeal(t, w.priv, spool.InfoCounters, counterAADOf(1, start, 300), zstdOf(t, plain))
+			b := &telemetryv1.CountersBatch{BatchId: 1, BucketStart: start, Window: 300, EphemeralPub: enc, Sealed: sealed}
+			if a := w.sendCounters(node1, b); !a.Durable {
+				t.Fatalf("ack %+v", a)
+			}
+			w.step(streamCounters)
+			if c, g := w.sink.counts(), w.sink.cats(); len(c) != 0 || len(g) != 0 {
+				t.Fatalf("stored %v and %v of a batch that does not open", c, g)
+			}
+			if st := w.in.Stats(); st["refused_"+rNoOpen] != 1 {
+				t.Fatalf("stats %v", st)
+			}
+			if got := w.buckets(); !slices.Equal(got, []int64{start}) {
+				t.Fatalf("the lost window is marked as %v, want %d", got, start)
+			}
+		})
 	}
 }

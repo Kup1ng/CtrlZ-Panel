@@ -2,6 +2,7 @@ package hostops
 
 import (
 	"errors"
+	"fmt"
 	"io/fs"
 	"os"
 	"path"
@@ -121,7 +122,12 @@ func planTree(fresh, kept string) ([]treeChange, error) {
 			return err
 		case !same:
 			out = append(out, treeChange{name, treePut})
-		case !sameAttrs(have, want):
+		case sameAttrs(have, want):
+		case othersCouldWrite(have, want):
+			// Whoever owned it or could write it may still hold it open, and would change what root runs after the repair. They hold the old
+			// file, not a new one of the name.
+			out = append(out, treeChange{name, treePut})
+		default:
 			out = append(out, treeChange{name, treeMode})
 		}
 		return nil
@@ -172,6 +178,105 @@ func sameAttrs(have, want os.FileInfo) bool {
 	hu, hg, hok := ownerOf(have)
 	wu, wg, wok := ownerOf(want)
 	return hok == wok && hu == wu && hg == wg
+}
+
+// othersCouldWrite says that a kept file was not closed to everyone but its rightful owner, who is the one that made the fresh copy.
+func othersCouldWrite(have, want os.FileInfo) bool {
+	hu, _, hok := ownerOf(have)
+	wu, _, wok := ownerOf(want)
+	return hok && wok && hu != wu || have.Mode().Perm()&^want.Mode().Perm()&0o022 != 0
+}
+
+// closeTree gives every directory that stays the owner and mode of its fresh one, parents first and before any file is compared. Whoever else
+// could write a directory could swap a file in it after it was found right, or a directory below it for a link before its mode is set. Each
+// keeps its inode, so no container has to be made again. The directory of chrony's mark and the mark, which no release carries, are closed
+// with the rest: a release with either writable is refused as a rollback target (VerifyKept).
+func closeTree(fresh, kept string) error {
+	err := filepath.WalkDir(fresh, func(p string, d fs.DirEntry, err error) error {
+		if err != nil || p == fresh || !d.IsDir() {
+			return err
+		}
+		rel, err := filepath.Rel(fresh, p)
+		if err != nil {
+			return err
+		}
+		to := filepath.Join(kept, rel)
+		have, err := os.Lstat(to)
+		switch {
+		case errors.Is(err, fs.ErrNotExist) || err == nil && !have.IsDir():
+			return fs.SkipDir // made again as a whole by applyTree
+		case err != nil:
+			return err
+		}
+		return copyAttrs(p, to)
+	})
+	if err != nil {
+		return err
+	}
+	made, err := os.Lstat(fresh)
+	if err != nil {
+		return err
+	}
+	// Parents first, and nothing below an entry that is not what is expected: a link there would lead a chmod out of the release.
+	for _, m := range []struct {
+		rel  string
+		dir  bool
+		mode os.FileMode
+	}{{"deploy", true, 0o755}, {"deploy/chrony", true, 0o755}, {path.Dir(ntsMarkInRelease), true, 0o755}, {ntsMarkInRelease, false, 0o644}} {
+		to := filepath.Join(kept, filepath.FromSlash(m.rel))
+		have, err := os.Lstat(to)
+		if errors.Is(err, fs.ErrNotExist) {
+			break
+		}
+		if err != nil {
+			return err
+		}
+		// Anything else of that name is not the mark's, and applyTree replaces or removes it.
+		if m.dir && !have.IsDir() || !m.dir && !have.Mode().IsRegular() {
+			break
+		}
+		if err := setAttrs(to, made, m.mode); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// ownDir makes sure of a directory above a release: the tool's own user, which on a host is root, and no write for group or others. Whoever
+// can write one of them can rename what is below it, or point `current` elsewhere, and root runs the scripts found there. A mode that only
+// closes the directory further is left as it is.
+func ownDir(dir string) error {
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return err
+	}
+	li, err := os.Lstat(dir)
+	if err != nil {
+		return err
+	}
+	// A link of root's own is how a tree is put on another disk. Anyone else's was put there to be followed.
+	if li.Mode()&fs.ModeSymlink != 0 {
+		// The text never asks for a removal: the releases, the one in use too, are reached through the link.
+		if uid, _, ok := ownerOf(li); ok && uid != os.Geteuid() {
+			return fmt.Errorf("%s is a link that belongs to uid %d: if it leads to where you put the panel, run `chown -h root:root %s` and run the command again. Do not remove it: the panel in use is behind it", dir, uid, dir)
+		}
+	}
+	fi, err := os.Stat(dir)
+	if err != nil {
+		return err
+	}
+	if uid, _, ok := ownerOf(fi); ok && uid != os.Geteuid() {
+		if err := os.Chown(dir, os.Geteuid(), os.Getegid()); err != nil {
+			return err
+		}
+		// Read again: its owner could change the mode until this moment.
+		if fi, err = os.Stat(dir); err != nil {
+			return err
+		}
+	}
+	if fi.Mode().Perm()&0o022 != 0 {
+		return os.Chmod(dir, fi.Mode()&^0o022)
+	}
+	return nil
 }
 
 func sameBytes(a, b string) (bool, error) {
@@ -234,6 +339,11 @@ func copyAttrs(from, to string) error {
 	if err != nil {
 		return err
 	}
+	return setAttrs(to, want, want.Mode().Perm())
+}
+
+// setAttrs gives `to`, which is no link, the owner of want and the mode.
+func setAttrs(to string, want os.FileInfo, mode os.FileMode) error {
 	uid, gid, ok := ownerOf(want)
 	have, err := os.Lstat(to)
 	if err != nil {
@@ -245,7 +355,7 @@ func copyAttrs(from, to string) error {
 			return err
 		}
 	}
-	return os.Chmod(to, want.Mode().Perm())
+	return os.Chmod(to, mode)
 }
 
 // servicesToRemount names the services that hold a mount one of the changes reaches. A change of mode alone reaches none: the file or

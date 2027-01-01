@@ -193,7 +193,7 @@ func (e UpgradeEnv) judgeWay(ctx context.Context, cur, prev KeptRelease, floorFa
 	min, err := e.liveMinCode(ctx)
 	if err != nil {
 		if !floorFallback {
-			return "", err
+			return "", floorError{err}
 		}
 		min = prev.Info.Code
 	}
@@ -221,9 +221,15 @@ func (e UpgradeEnv) belowMinVersion(cur, prev KeptRelease) (bool, error) {
 // migrate or by a boot that started the release being left: nothing was switched, and the way back is a restore (C3-SEC-R2-1).
 var errWayClosedByFloor = errors.New("the floor of the schema moved past the release going back")
 
-// errFloorUnread is doRollback's answer when the floor can not be read just before the link would move and the schema may have been
-// touched: nothing was switched, and the run stays open to read it again.
+// errFloorUnread is the answer when the floor can not be read and the schema may have been touched, from doRollback just before the link
+// would move and from judgeWay: nothing was switched, and the run stays open to read it again.
 var errFloorUnread = errors.New("the floor of the schema could not be read before the link moves")
+
+// floorError is judgeWay's failure to read the floor. It is errFloorUnread to errors.Is, and keeps the text of what failed for the
+// command that prints it.
+type floorError struct{ error }
+
+func (floorError) Is(target error) bool { return target == errFloorUnread }
 
 // floorUnread leaves a way back open that nothing was switched of. The unit takes it up again, within the count of its tries, after
 // which it stops with the panel up on the release the link names; without a unit a person types the command again. Ending the run here
@@ -459,6 +465,14 @@ func (r *upgradeRun) automaticRollback(ctx context.Context) int {
 	default:
 		word, err = env.judgeWay(ctx, r.target, prev, !r.st.touchedSchema())
 		if err != nil {
+			if ctx.Err() != nil {
+				return r.interrupted("rollback")
+			}
+			// A database that does not answer may be starting, or the failed release's own services hold it down for a moment. Ending the
+			// run for it would give up the way back for good, so it stays open (T407-upgrade-C1).
+			if errors.Is(err, errFloorUnread) {
+				return r.floorUnread()
+			}
 			env.say("rollback: %v", err)
 			return r.endWithNote(ctx, UpgradeFailed, "the way back could not be judged")
 		}

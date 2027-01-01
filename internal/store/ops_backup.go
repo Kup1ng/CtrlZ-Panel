@@ -67,9 +67,12 @@ type OpsGood struct {
 	FinishedAt time.Time
 }
 
-const qOpsLastGood = `SELECT kind, max(finished_at) FROM ctrlz.ops_runs WHERE state = 'ok' AND finished_at IS NOT NULL GROUP BY kind`
+// A run dated later than now was recorded while the clock ran ahead. It would hide that no good run has happened since, until its date
+// passed, so it does not count (opsrec.Conditions judges the lateness of each kind by this time).
+const qOpsLastGood = `SELECT kind, max(finished_at) FROM ctrlz.ops_runs
+ WHERE state = 'ok' AND finished_at <= pg_catalog.now() + interval '5 minutes' GROUP BY kind`
 
-// OpsLastGood is the time of the newest good run of each kind that has one.
+// OpsLastGood is the time of the newest good run of each kind that has one, not later than now.
 func (g GlobalTx) OpsLastGood() ([]OpsGood, error) {
 	rows, err := g.tx.Query(g.ctx, qOpsLastGood)
 	if err != nil {

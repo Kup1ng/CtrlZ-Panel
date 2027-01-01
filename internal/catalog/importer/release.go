@@ -60,6 +60,8 @@ type buildPlan struct {
 	// admin who asked for it, the nil UUID when the worker runs it by itself.
 	swap []restoreRev
 	by   uuid.UUID
+	// pair says the build answers a request for the restore of the whole pair (see inputsDoc.Pair).
+	pair bool
 	// owed marks the restore that 6.5 owes after a compensation (a crashed one is owed once more: see owed). The version that is current already has the sources the rows
 	// are put back to, so a build that fails keeps those rows: undoing them would make the failed version's content the accepted one again, and the next
 	// hourly build would release it (S2-r3-1, S2-r3-3).
@@ -120,6 +122,7 @@ func (c *Catalog) maybeBuild(ctx context.Context, p buildPlan) (buildResult, int
 		if !p.owed {
 			staged.Swap = swapRecs(p.swap)
 		}
+		staged.Pair = p.pair
 		version, err = tx.CatalogVersionStage(key, nil, p.trigger, staged.json())
 		return err
 	}); err != nil {

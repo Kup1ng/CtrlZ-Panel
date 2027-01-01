@@ -311,8 +311,10 @@ func (t ReleaseTree) Stage(archive string, root *signv1.Root, now int64, highest
 // a file swapped or rewritten between the hash and the unpack must not be staged under it (C3-SEC-10). created says this call put the
 // directory in place, so a caller whose preflight then refuses can take it out again with Unstage (C3-SEC-8).
 func (t ReleaseTree) StageFile(f *os.File, wantSHA string, root *signv1.Root, now int64, highest uint64) (k KeptRelease, created bool, err error) {
-	if err := os.MkdirAll(t.releases(), 0o755); err != nil {
-		return KeptRelease{}, false, err
+	for _, dir := range []string{t.Opt, t.releases()} {
+		if err := ownDir(dir); err != nil {
+			return KeptRelease{}, false, err
+		}
 	}
 	tmp, err := os.MkdirTemp(t.releases(), ".unpack-*")
 	if err != nil {

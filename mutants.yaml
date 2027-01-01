@@ -17686,6 +17686,32 @@ mutants:
     must_fail:
       - pkg: ./internal/hub/hubingest
         tests: [TestEveryRuleOfJudgingRefusesItsOwnRows]
+  - id: tests-that-cannot-fail-the-hub-takes-a-log-row-with-no-identity-past-the-pair-rule
+    rule: tests-that-cannot-fail
+    why: A log row whose endpoint_id names nobody is let past the pair rule, so only the later look-up of a tenant stands between it and the table (P5 11, A7).
+    edits:
+      - file: internal/hub/hubingest/judge.go
+        old: |-
+          if !in.cfg.View.Allowed(ep, node, j.now) {
+          		j.refusedByPair(node, ep, row.Ts, wire.CounterWindowShort, p)
+        new: |-
+          if ep != uuid.Nil && !in.cfg.View.Allowed(ep, node, j.now) {
+          		j.refusedByPair(node, ep, row.Ts, wire.CounterWindowShort, p)
+    must_fail:
+      - pkg: ./internal/hub/hubingest
+        tests: [TestARowOrACountWithNoIdentityIsStoredNowhereAndTheRestOfItsBatchIs]
+  - id: tests-that-cannot-fail-the-hub-ends-a-batch-at-its-first-invalid-row
+    rule: tests-that-cannot-fail
+    why: One row with no identity ends the judging of its batch, so the rows of other accounts behind it are lost without a trace (P5 5.4, 11, A7).
+    edits:
+      - file: internal/hub/hubingest/judge.go
+        old: |-
+          for i := 0; logs.Next(); i++ {
+        new: |-
+          for i := 0; logs.Next() && p.refused[rInvalid] == 0; i++ {
+    must_fail:
+      - pkg: ./internal/hub/hubingest
+        tests: [TestARowOrACountWithNoIdentityIsStoredNowhereAndTheRestOfItsBatchIs]
   - id: tests-that-cannot-fail-the-hub-stores-a-count-outside-the-nodes-pair
     rule: tests-that-cannot-fail
     why: The pair rule is no longer asked for a count or a category, so a node adds to the statistics of any Endpoint it names (P5 5.4, 11.1 "an Endpoint outside N's pair writes nothing").

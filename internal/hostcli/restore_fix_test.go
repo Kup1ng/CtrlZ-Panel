@@ -195,7 +195,7 @@ func TestFinishRestoreRecordsAFailedRunAndTellsHowToGoOn(t *testing.T) {
 	if len(rec.got) != 1 || rec.got[0].Run.Kind != opsrec.KindRestore || rec.got[0].Run.State != opsrec.StateFailed {
 		t.Fatalf("records %+v", rec.got)
 	}
-	if !strings.Contains(errb.String(), "restore full --resume") || !strings.Contains(errb.String(), "--repo DIR") || strings.Contains(outb.String(), "finished") {
+	if !strings.Contains(errb.String(), "restore full --resume") || !strings.Contains(errb.String(), "--repo /mnt/repo") || strings.Contains(outb.String(), "finished") {
 		t.Fatalf("output %q / %q", errb.String(), outb.String())
 	}
 }

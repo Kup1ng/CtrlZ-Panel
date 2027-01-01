@@ -83,7 +83,7 @@ func TestAStagedTreeStaysWhenTheRehearsalsCleanUpFailed(t *testing.T) {
 			e, _ := restoreEnv(t)
 			e.Now = func() time.Time { return r7Now }
 			ch := newR7Chain(t, e.Backup.Paths.Repo)
-			to := ch.walAt.Add(-30 * time.Second).Format(catalog.TimeLayout)
+			to := ch.baseEnd()
 			removed := false
 			d := RestoreDeps{
 				Identities: func(string, io.Reader) ([]age.Identity, error) { return nil, nil },
@@ -119,7 +119,7 @@ func TestARehearsalOfAnotherReleaseIsStagedAndRunsFromIt(t *testing.T) {
 	e, _ := restoreEnv(t)
 	e.Now = func() time.Time { return r7Now }
 	c := newR7Chain(t, e.Backup.Paths.Repo)
-	to := c.walAt.Add(-30 * time.Second).Format(catalog.TimeLayout)
+	to := c.baseEnd()
 	var lastOut string
 	run := func(installed, tag string, stageErr error) (code int, errs string, live *restore.RealHost, staged []RehearsalStage, removed bool) {
 		d := RestoreDeps{

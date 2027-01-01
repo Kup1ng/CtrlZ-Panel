@@ -201,7 +201,7 @@ func (c *Catalog) owed(ctx context.Context) (revs []restoreRev, swapped bool, er
 
 // runOwedRestore runs the restore that is owed, if one is: it raises `catalog_restored`, puts the sources back and builds with the trigger `restore`
 // before anything else (6.5), the rows and the staged version in one transaction. It answers whether it released, and the version it released.
-func (c *Catalog) runOwedRestore(ctx context.Context) (bool, int64, error) {
+func (c *Catalog) runOwedRestore(ctx context.Context, pair bool) (bool, int64, error) {
 	revs, swapped, err := c.owed(ctx)
 	if err != nil || !swapped {
 		return false, 0, err
@@ -210,7 +210,7 @@ func (c *Catalog) runOwedRestore(ctx context.Context) (bool, int64, error) {
 	if len(revs) == 0 {
 		return false, 0, nil
 	}
-	res, version, err := c.maybeBuild(ctx, buildPlan{trigger: TriggerRestore, force: true, swap: revs, owed: true})
+	res, version, err := c.maybeBuild(ctx, buildPlan{trigger: TriggerRestore, force: true, swap: revs, owed: true, pair: pair})
 	return res == builtReleased, version, err
 }
 
@@ -377,7 +377,7 @@ func (c *Catalog) restore(ctx context.Context, p restoreParams, by uuid.UUID) (b
 		if len(revs) == 0 {
 			return builtNothing, 0, ErrNothingToRestore
 		}
-		return c.maybeBuild(ctx, buildPlan{trigger: TriggerRestore, force: true, swap: revs, by: by})
+		return c.maybeBuild(ctx, buildPlan{trigger: TriggerRestore, force: true, swap: revs, by: by, pair: true})
 	}
 	src, ok := c.cfg.Reg.Get(p.Source)
 	// Only a source of a class the catalogue builds goes back here: a geoip revision is three files and three rows that its own importer moves (10.1),

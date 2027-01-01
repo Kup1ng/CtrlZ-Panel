@@ -102,6 +102,8 @@ func TestARestoreToATimeWithNoFactsStopsAtStep8AndAbortIsRefused(t *testing.T) {
 	r := newRunRig(t)
 	real, _ := newHost(t)
 	r.cfg.Host = replayHost{fakeHost: r.host, real: real}
+	// A target after the base needs the segment after the base's own, which the rig does not have by itself.
+	r.addSegment(t, 4)
 	r.in.To = r.now.Add(-30 * time.Second)
 	ctx := context.Background()
 	p, err := r.cfg.Start(ctx, r.in, nil)

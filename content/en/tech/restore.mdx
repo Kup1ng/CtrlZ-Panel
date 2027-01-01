@@ -7,12 +7,16 @@ A full restore replaces the database with a backup, to the newest moment or to a
 - The backups, made as [Backups](/docs/tech/backup) says, on the server or copied to a new one.
 - One of the two identity files, and `verify.pub`, from your offline media.
 - A server that is the old one, or a new one prepared with `install --restore` as [Install the panel server](/docs/tech/install) says.
-- Free disk for the base, the old data volume and the extraction, 2 GiB of memory for a temporary disk in memory, and a clock that is not earlier than the newest catalog line.
+- Free disk for the base, the old data volume and the extraction, 2 GiB of memory for a temporary disk in memory, and a clock that is right. When the newest catalog line is later than the clock of the server, the run shows both times and asks you to [confirm them](#full).
 
 ## Limits to know first \{#limits\}
 
 - A restore to a time (`--to`) needs the newer state, the "facts", which it reads from the database that runs on the server. A new server prepared with `install --restore` has none, and neither has a server whose PostgreSQL does not answer: the tool refuses `--to` there and changes nothing. For a point in time, restore twice, as [A point in time without a working database](#two-steps) says.
 - On the old server PostgreSQL must be running. If it does not answer, a restore without `--to` stops in step 2, before any data is moved, with some services already stopped. Run `restore abort`, which starts them again, and make PostgreSQL answer. If it cannot be started, take [the two steps](#two-steps).
+- `--to` must be a time whose WAL is in the repository. A time that is not is refused before anything stops, and the refusal names what can still be restored. After the 14 days of the window a Friday base restores only the moment it ended: `ctrlz backup status` lists it as `the point T alone`. Give exactly that T to `--to`, and the plan says `point restore`. The [off-site copy](/docs/tech/backup#offsite) keeps the WAL of five weeks, so `restore full --repo` with it may still restore the second you want.
+- If the clock of the server ran ahead and was set back, a recovery to a time after the jump would stop at the first change written with the wrong clock. A `--to` between the jump and the latest date that clock wrote is refused before anything stops, and the refusal names what works: a time before it, the end of the WAL (no `--to`) and a base taken since. A base taken while the clock was wrong gives back only the moment it ended.
+- The tool finds the jump from the times of the archived WAL, and it cannot always see it. A clock that was less than about 20 minutes ahead is not told apart, and a restore then loses at most about that much. The jump can also be missed when the server stood still, for longer than the clock was ahead, while the clock was wrong. Whenever the clock was set back, the plan and `ctrlz backup status` say so in a `note:` line. After such a restore, compare the newest commit that the run prints with what you expect.
+- On a running server the newest minute or two of the database may not be archived yet. A `--to` in that time is refused as after the newest WAL, with nothing changed: wait two minutes and try again.
 - `--closing-only` asks two questions while it runs, one for the machines and one for the domain, and you type `facts` or `restored` to each. They are read from standard input, so `--identity -` cannot go with it: the tool refuses with exit code 2. Give `--identity FILE`, and remove the file afterwards.
 
 ## Restore everything \{#full\}
@@ -28,28 +32,28 @@ sudo ctrlz restore full --last-worked TIME [--to TIME] [--release N] [--clickhou
 | `--release N` | Runs the restore under release N, which is still kept on the server, and moves the server to it. N must not be older than the release of the base, nor older than the lowest release the panel allows. |
 | `--clickhouse` | Restores the analytics from a ClickHouse backup too. Without it the analytics stay as they are. The hours between that backup and the restore show in the statistics as not reported. |
 | `--secrets` | Puts the newest `secrets` set in place of the secret files of the server, for files that are lost or damaged. A new server takes them without it. A live server with a missing or empty secret file is refused without it. |
-| `--repo DIR` | Reads the backups from DIR, such as a copy made off the server, and writes nothing there. |
-| `--last LINE:HASH` | The newest catalog line you trust. Nothing after it is read. |
+| `--repo DIR` | Reads the backups from DIR, such as a copy made off the server, and writes nothing there. The recovery reads DIR and nothing else: without `--to`, WAL of this server that DIR does not hold is not replayed, also what step 3 archives. The plan warns of it before you confirm, and the run counts those segments after step 3. |
+| `--last LINE:HASH` | The newest catalog line you trust. Nothing after it is read: without `--to`, nothing past that line is replayed, also what step 3 archives. The plan warns of it and the run counts it, as for `--repo`. |
 | `--identity FILE` | Your identity file. `-` reads it from standard input. It stays in the memory of the process and in no file of the server. |
 | `--verify-key FILE` | Your `verify.pub`. Without it the key on the server is used. |
 | `--confirm TEXT` | See below. |
-| `--resume` | Goes on with the restore that `restore.json` records, with the flags it holds. |
+| `--resume` | Goes on with the restore that `restore.json` records, with the flags, the time and the base it holds: a `--to` typed again is ignored. After `--repo`, give the same `--repo DIR` again: a resume without it, or with another, is refused. If that directory is gone, a copy of the same backups put at the same path serves. The `--last` line is kept and need not be given. |
 | `--stale-facts`, `--closing-only`, `--undelete` | See "What a restore does not bring back". Each takes a REASON. |
 
 A REASON is one word of this list, and there is no free text, because the audit log is kept for good: `mistake`, `compromise`, `user_request`, `support`, `abuse`, `payment`, `security`, `legal`, `test`, `other`.
 
-The first run changes nothing. It checks the chain and every hash, prints the plan (the timeline, the base, the window, the newest catalog line and how much is lost), and refuses with exit code 2 and the text you must type back. The text is printed, so copy it from there: it is the target time you gave with `--to`, and `end-of-wal-` followed by the end time of the window when you gave none. Run the same command again with `--confirm` and that text, so that a command pasted from another day does not run.
+The first run changes nothing. It checks the chain and every hash, prints the plan (the timeline, the base, the window, the newest catalog line and how much is lost), and refuses with exit code 2 and the text you must type back. The text is printed, so copy it from there: it is the target time you gave with `--to`, and `end-of-wal-` followed by the end time of the window when you gave none. When the newest catalog line is later than the clock of the server, the text also ends with `,lines-up-to-` and the time of that line, and both times are printed above it: if the clock is wrong, set it and start again. Run the same command again with `--confirm` and that text, so that a command pasted from another day does not run.
 
 ### The ten steps \{#steps\}
 
 <Steps>
 
 1. Verify the chain and all hashes, choose the timeline and the base, print the plan, and ask for the confirmation.
-2. Stop every service except PostgreSQL, and take the facts (see below). From here a reboot starts nothing, because the panel service is skipped while a restore is open.
+2. Stop every service except PostgreSQL, whatever its state (one that restarts in a loop or is paused too), and take the facts (see below). If a service still runs, the step fails and nothing has moved. From here a reboot starts nothing, because the panel service is skipped while a restore is open.
 3. Stop PostgreSQL, and archive what is left of its WAL. The old data volume is kept under another name.
 4. Put the key files and secrets in place. The key files are always the newest ones, so a key that was rotated away does not come back.
 5. Extract the base in a container with no network, and replay the WAL to the target. The files are decrypted by the tool as they are needed.
-6. Start the database, wait until it is promoted, and take the recovery settings away. The new timeline is archived from here.
+6. Start the database, wait until it is promoted, and take the recovery settings away. The new timeline is archived from here. For a restore to a time the run prints the time of the newest change that came back, and warns when it is more than 15 minutes before `--to`: then compare the data before you remove the old data volume.
 7. Set the password of each database role, run the migrations and check the access of each role.
 8. Replay the facts, write the signed `restore` line of the catalog and then the audit row, and verify the audit chain. Count what opens under the key files, and open the node certificates.
 9. Keep the analytics data as it is, or restore it with `--clickhouse`, and reopen the deletions that the restored backup may have lost.
@@ -71,7 +75,7 @@ sudo cp -r --update=none COPY/. /var/backups/ctrlz/repo/
 Then run both restores without `--repo`, and give `--verify-key FILE` to the first one, since a new server has no key of yours yet. A second restore with `--repo` after a restore of this server is refused, with nothing changed. What to do then depends on whether you trust the server:
 
 - The repository was written by this server's own earlier restore and you trust the server: add what it lacks from the copy with the `cp` line above, then run the restore without `--repo`.
-- The server or its repository is not trusted, for example after a break-in, or it is damaged: do not merge. The `cp` line keeps every file the server already has, so the restore would read the doubtful or damaged ones. Move the whole repository directory aside, so that nothing is left at its path, and run again with `--repo COPY`. Add `--last LINE:HASH` when a break-in is possible. The restore then builds a new repository from the copy. This works only with a database that does not record the earlier restore, for example one whose data directory you have moved aside too. With a database that records it, the run stops at step 8, after the data moved. After a restore with `--last`, follow [Restore without trusting the thief](/docs/tech/compromise#anchor) instead. Delete `repo.aside` once you no longer need it, at the latest 35 days later, because it holds data that users may have erased since:
+- The server or its repository is not trusted, for example after a break-in, or it is damaged: do not merge. The `cp` line keeps every file the server already has, so the restore would read the doubtful or damaged ones. Move the whole repository directory aside, so that nothing is left at its path, and run again with `--repo COPY`. Add `--last LINE:HASH` when a break-in is possible. The restore then builds a new repository from the copy. What this server wrote after the copy was last pulled does not come back, except what the facts bring. This works only with a database that does not record the earlier restore, for example one whose data directory you have moved aside too. With a database that records it, the run stops at step 8, after the data moved. After a restore with `--last`, follow [Restore without trusting the thief](/docs/tech/compromise#anchor) instead. Delete `repo.aside` once you no longer need it, at the latest 35 days later, because it holds data that users may have erased since:
 
 ```
 sudo mv /var/backups/ctrlz/repo /var/backups/ctrlz/repo.aside
@@ -114,18 +118,24 @@ Some things must stay done even if the restored backup is older. The restore rea
 
 - the erasure of an account, and every node, pair, address and domain setting, because the machines are real;
 - certificates and their revocations, and the SMS gateway settings;
-- holds, suspensions, invites that were used, tokens and links that were revoked;
+- holds, suspensions, invites that were used, tokens and links that were revoked or used up;
+- the log level of a device, a cleared one too;
+- the invitations that the newest database no longer has, because their person erased the account since, or they were old and swept (not with `--stale-facts`);
 - a changed password, a passkey or a recovery code: the account is marked so that every old session ends.
 
 Nothing on a node is restored. A node compiles its state again and serves its last image meanwhile.
 
 Three flags change what is applied:
 
-- `--stale-facts REASON` is for the case where the newest state the run can recover is more than 30 minutes older than the time you gave with `--last-worked`. The tool measures that and refuses without the flag.
-- `--closing-only REASON` is for damage done through the panel itself, where the newer state is the damage. What ended or narrowed something after the point holds. What opened something does not come back.
+- `--stale-facts REASON` is for the case where the newest state the run can recover is more than 30 minutes older than the time you gave with `--last-worked`. The tool measures that and refuses without the flag. On a new server, or on one whose database cannot be asked, it is needed too when the archive ends in a date later than the clock of the server, because its age cannot be known.
+- `--closing-only REASON` is for damage done through the panel itself, where the newer state is the damage. What ended or narrowed something after the point holds. What opened something does not come back. A name that was taken off the protected, infrastructure or never-redirect list after the point stays on it, and the run names it.
 - `--undelete REASON` is for a mass deletion by mistake. Endpoints, authorized addresses and DDNS hosts that the facts lack stay as restored.
 
 Users and admins created after the point are lost, and nodes enrolled after it are enrolled again. The run prints the ids it knows. With `--stale-facts` or `--closing-only`, every active claim becomes released, because the address may belong to another network now.
+
+### A restore with no facts \{#no-facts\}
+
+A restore to the end of the WAL on a new server, or on one whose database could not be asked, has no facts and replays none. The archive may end before the server was lost, so the run still ends every session, refresh token, one-time code and ticket of users and admins, and with `--stale-facts` or `--closing-only` it releases every active claim (a suspended one stays suspended). It also ends every waiting change of a phone number as cancelled; ask again for one that is still wanted. It prints how many of each. What changed after the last archived WAL is not in the database. **First revoke again every node you revoked since then**: until you do, whoever holds its key can still connect to the hub. Then repeat by hand what else ended or closed something: changed passwords, removed passkeys and TOTP changes, disabled admins and users, suspensions and holds, locked profiles, revoked invitations, API tokens and share links, removed addresses and DDNS hosts, deleted Endpoints and accounts, cleared logs, shorter retention and stricter log levels.
 
 ## After a restore \{#after\}
 
@@ -152,7 +162,8 @@ sudo ctrlz restore rotate-endpoint
 sudo ctrlz restore phone TENANT
 ```
 
-- `restore full --resume` goes on from the step that stopped. Each step can be repeated.
+- `restore full --resume` goes on from the step that stopped. Each step can be repeated. Type it with the same `--repo DIR` as the run had, if it had one.
+- A restore without `--to` says so when a segment is missing among the WAL that step 3 archived: recovery ends before it, and `--resume` goes on in the same way.
 - `restore full --resume --skip-clickhouse REASON` gives up a ClickHouse step that cannot finish. `--skip-end-test REASON` closes a restore whose only failing checks are HTTPS, the compiler or the hub.
 - `restore abort` is allowed until the data has moved. It removes `restore.json` and starts the services.
 - `restore abort --put-data-back` undoes a restore after the data has moved: it stops everything, puts the data directory of before the restore back, removes what the restore built and the facts it saved, takes out any key line that step 8 had put back, and starts the services. Nothing written before the restore is lost, since that data is the newest there is. It is refused once step 8 has finished, and after the data has moved also for a restore that replaces the secret files (`--secrets`) or moves to another release (`--release`). If it is stopped half way, or the services do not start, run it again. From then on `--resume` is refused. If it says that a key line could not be taken out, take that line out of the key file by hand. Do this only here: after a finished restore the rows still need such a line, and `sudo ctrlz rekey DOMAIN` takes it out.

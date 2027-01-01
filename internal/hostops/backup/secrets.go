@@ -202,9 +202,9 @@ func (e *Env) SecretsRun(ctx context.Context, force bool) (SecretsReport, error)
 		if err != nil {
 			return err
 		}
-		var last time.Time
+		var last time.Time // of the set written last: one dated ahead by a wrong clock must not put the weekly set off until that date
 		for _, l := range lines {
-			if l.Kind == catalog.KindSecrets && l.At().After(last) {
+			if l.Kind == catalog.KindSecrets {
 				last = l.At()
 			}
 		}
@@ -214,7 +214,7 @@ func (e *Env) SecretsRun(ctx context.Context, force bool) (SecretsReport, error)
 			rep.Reason = "forced"
 		case strings.TrimSpace(string(old)) != hash:
 			rep.Reason = "changed"
-		case last.IsZero() || e.Now().Sub(last) >= SecretsEvery:
+		case last.IsZero() || e.Now().Sub(last) >= SecretsEvery || last.After(e.Now().Add(holdFuture)):
 			rep.Reason = "weekly"
 		default:
 			return nil

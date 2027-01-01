@@ -48,7 +48,7 @@ func (i *classImporter) Import(ctx context.Context, files fs.FS, m *updates.Mani
 	if err := c.prepare(ctx); err != nil {
 		return updates.Result{}, err
 	}
-	if _, _, err := c.runOwedRestore(ctx); err != nil {
+	if _, _, err := c.runOwedRestore(ctx, false); err != nil {
 		return updates.Result{}, err
 	}
 	mf, err := fetcher.ReadManifest(files, c.cfg.Reg, i.class)
@@ -129,7 +129,8 @@ func (i *classImporter) Rollback(ctx context.Context) (updates.Result, error) {
 	}
 	// A restore that is owed is paid first (6.5). When it releases, it is the undo this call asks for: running the restore of the pair after it would put
 	// the bad version back.
-	if paid, v, err := c.runOwedRestore(ctx); err != nil {
+	// Marked as the pair's: a worker that stops before it writes the answer leaves only the version to say the filters did go back.
+	if paid, v, err := c.runOwedRestore(ctx, true); err != nil {
 		return updates.Result{}, err
 	} else if paid {
 		c.syncAlerts(ctx)

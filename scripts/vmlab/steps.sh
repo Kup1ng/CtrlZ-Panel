@@ -797,26 +797,73 @@ wait_alerts() { # WANT_PRESENT(0|1): prints the seconds it took, or 99999
   echo 99999
 }
 
+# Which detector the node has, read from its binary, since the lab is also run against an older NODE_REF: `new` names the chain of
+# the rule it found in the journal and leaves alone rules that cannot touch the node's traffic, `old` does neither. A binary
+# with neither code is `unknown`, which the judge refuses: a wrong path must not read as an old node.
+host_filter_detector() {
+  vms node1 /usr/local/bin/ctrlz-node <<'EOF'
+if grep -qa host_filter_found "$1"; then echo new
+elif grep -qa host_filter_unread "$1"; then echo old
+else echo unknown
+fi
+EOF
+}
+
 step_host_filter() {
-  local before secs
+  local before secs node found=- harmless=- kept=0
   admin_relogin
   before=$(host_filter_alerts)
   [ "$before" -gt 0 ] && before=1
   printf 'before\t%s\t0\n' "$before" | out_put hostfilter.tsv
-  # A foreign rule that drops packets for the node's DNS_IP, in a table that is not the agent's.
+  node=$(host_filter_detector) || node=unknown
+  printf 'node\t%s\t0\n' "${node:-unknown}" | out_append hostfilter.tsv
+  # A foreign rule that raises the fault on both detectors and cuts no traffic of the lab: it drops the queries to DNS_IP of a
+  # source that sends none (a documentation address), in a table that is not the agent's.
   vms node1 "${DNS_IP[node1]}" <<'EOF'
 set -e
 nft add table inet labforeign
 nft add chain inet labforeign input '{ type filter hook input priority 0; policy accept; }'
-nft add rule inet labforeign input ip daddr "$1" udp dport 5353 drop
+nft add rule inet labforeign input ip daddr "$1" ip saddr 192.0.2.1 udp dport 53 drop
 EOF
   secs=$(wait_alerts 1)
   printf 'rule\t%s\t%s\n' "$([ "$secs" -lt 99999 ] && echo 1 || echo 0)" "$secs" | out_append hostfilter.tsv
-  vms node1 <<'EOF'
+  if [ "$node" = new ]; then
+    # Step 1 of the runbook, as the operator types it: the journal names the table, the chain and the hook of the rule.
+    found=0
+    vms node1 <<'EOF' && found=1
+journalctl -u ctrlz-agent --no-pager | grep host_filter_ | grep -F 'table inet labforeign chain input at hook input' >/dev/null
+EOF
+    # The rules the runbook says do not count, and one on a port no process of the node has. They are loaded in the command
+    # that takes the raising table away, so the alert can only end by a reading that saw them and let them be. An older node
+    # raises on some of them and is not given any.
+    kept=1
+    vms node1 "${DNS_IP[node1]}" <<'EOF'
+set -e
+nft add table inet labharmless
+nft add chain inet labharmless input '{ type filter hook input priority 0; policy accept; }'
+nft add rule inet labharmless input ip daddr "$1" udp dport 5353 drop
+nft add rule inet labharmless input tcp dport 22 ip saddr 192.0.2.1 drop
+nft add rule inet labharmless input ct state invalid drop
+nft add rule inet labharmless input icmp type echo-request drop
 nft delete table inet labforeign
 EOF
+  else
+    vms node1 <<'EOF'
+nft delete table inet labforeign
+EOF
+  fi
+  printf 'found\t%s\t0\n' "$found" | out_append hostfilter.tsv
   secs=$(wait_alerts 0)
   printf 'removed\t%s\t%s\n' "$([ "$secs" -lt 99999 ] && echo 0 || echo 1)" "$secs" | out_append hostfilter.tsv
+  if [ "$kept" = 1 ]; then
+    harmless=$([ "$secs" -lt 99999 ] && echo 0 || echo 1)
+    vms node1 <<'EOF'
+nft delete table inet labharmless
+EOF
+  else
+    secs=0
+  fi
+  printf 'harmless\t%s\t%s\n' "$harmless" "$secs" | out_append hostfilter.tsv
 }
 
 # ---- ctrlz-linux.sh in DoT on the client -------------------------------------------------------------------------------------------

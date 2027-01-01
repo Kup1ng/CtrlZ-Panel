@@ -105,6 +105,12 @@ func catalogKeys(vk string) ([]ed25519.PublicKey, error) {
 	return catalog.ParseVerifyKeys(b)
 }
 
+// baseEnd is the end of the chain's one base. The chain holds no segment after the base's own, so as --to it is the point restore of
+// that base, and it is the one time of this chain a restore to a time can be asked for.
+func (c *r7Chain) baseEnd() string {
+	return c.walAt.Add(-time.Minute).UTC().Format(catalog.TimeLayout)
+}
+
 // wal appends a WAL line of timeline 1 for segment seg with its object, signed by the writer's key.
 func (c *r7Chain) wal(seg uint64, body string) {
 	c.t.Helper()

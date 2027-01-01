@@ -148,7 +148,8 @@ func (c OSUpgradeConfig) stackRuns(ctx context.Context) bool {
 		return false
 	}
 	for _, line := range strings.Split(string(out), "\n") {
-		if f := strings.Fields(line); len(f) >= 2 && (f[1] == "running" || f[1] == "restarting") {
+		// A paused container is one that runs: its processes are there, and Docker starts it again with the daemon.
+		if f := strings.Fields(line); len(f) >= 2 && (f[1] == "running" || f[1] == "restarting" || f[1] == "paused") {
 			return true
 		}
 	}

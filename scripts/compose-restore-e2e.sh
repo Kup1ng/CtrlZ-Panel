@@ -145,6 +145,25 @@ install -d -m 0700 "$work/keys"
 docker run --pull never --rm --network none -v "$bin/ctrlz-host:/ctrlz-host:ro" -v "$work/keys:/out" "$bb" /ctrlz-host backup keygen --out-dir /out >/dev/null
 identity=$work/keys/identity-1.txt
 
+# svc-stop (9.6 step 2) against real containers: a paused service and one that restarts in a loop are not "running", and
+# `restart: unless-stopped` would bring either back onto the restored database before the replay. The looping service is added to
+# release.yml for this check only, so that the verb finds it where it finds every service.
+echo "restore-e2e: svc-stop leaves no service but postgres"
+cp "$rel/deploy/compose/release.yml" "$work/release.yml.keep"
+printf '  e2e-crashloop:\n    image: %s\n    command: ["false"]\n    restart: unless-stopped\n    network_mode: none\n' "$bb" >>"$rel/deploy/compose/release.yml"
+dc up -d --no-deps e2e-crashloop >/dev/null 2>&1 || fail "the looping service did not start"
+i=0
+until dc ps --services --status restarting | grep -qx e2e-crashloop; do
+  i=$((i + 1)); [ "$i" -lt 60 ] || fail "the looping service was never seen restarting"; sleep 1
+done
+dc pause worker >/dev/null 2>&1 || fail "the worker could not be paused"
+sh "$cur/scripts/host-backup.sh" svc-stop >"$work/svc-stop.log" 2>&1 || { cat "$work/svc-stop.log" >&2; fail "svc-stop failed"; }
+[ "$(dc ps --services --status running --status restarting --status paused)" = postgres ] \
+  || { dc ps -a >&2; fail "svc-stop left a service beside postgres running, restarting or paused"; }
+dc rm -f -s e2e-crashloop >/dev/null 2>&1 || fail "the looping service could not be removed"
+cp "$work/release.yml.keep" "$rel/deploy/compose/release.yml"
+sh "$cur/scripts/host-compose.sh" up 600 >"$work/up.log" 2>&1 || { tail -n 30 "$work/up.log" | mask >&2; fail "the stack did not come up again after svc-stop"; }
+
 echo "restore-e2e: backups"
 "$h" backup init --recipients "$work/keys/recipients.txt" >"$work/init.log"
 # A new server has no key of its own: the owner brings verify.pub, the line `backup init` printed.
@@ -215,6 +234,10 @@ check_rows() {
 echo "restore-e2e: restore full --to $target"
 restore_full to-target --to "$target"
 has_history "$(new_timeline)" "the restore to the target"
+# PostgreSQL itself says how far the recovery came, which the restore prints and compares with the time asked (p7-admin-ops 9.13 item 30):
+# only a real server shows that it still knows this after its promotion.
+grep -q 'the newest change that came back is of' "$work/to-target.log" || fail "the restore to a time does not say how far it came"
+if grep -q 'WARNING: the newest change that came back' "$work/to-target.log"; then fail "a restore that reached its time says it fell short"; fi
 # Deleted after the target: it is back in the restored rows and the facts do not have it, so it comes back hard_disabled (9.7).
 want hard_disabled "$(q "SELECT admin_state FROM ctrlz.endpoints WHERE id = '$del';")" "the endpoint deleted after the target"
 check_rows
@@ -303,6 +326,13 @@ archive
 # server's repository first and both restores run without --repo. No volume, state, key or secret of the old server is left; the
 # release tree, compose.env and the trust directory stay, since an install lays them out again.
 echo "restore-e2e: a new server from a copy"
+# What a restore with no facts must end (T407-backup-C2): the sign-ins above left sessions open, and this claim is active. The new server
+# takes no facts, so only its own statements can end them.
+q "INSERT INTO ctrlz.ip_claims (tenant_id, endpoint_id, cidr, state, source, proof_method, proven_at) SELECT tenant_id, id, '198.51.100.77/32', 'active', 'link', 'link', now() FROM ctrlz.endpoints WHERE id = '$keep';"
+# A refresh token needs a sign-in with "Remember me", which this run never makes; TestRestoreWithNoFactsEndsWhatWasOpen proves that table.
+for t in sessions admin_sessions; do
+  [ "$(q "SELECT count(*) FROM ctrlz.$t WHERE revoked_at IS NULL;")" -ge 1 ] || fail "nothing is open in $t before the new server: the check would prove nothing"
+done
 "$h" backup run wal
 "$h" backup run base
 archive
@@ -326,7 +356,13 @@ new_server
 # The two commands of the guide.
 mkdir -p -m 0750 /var/backups/ctrlz/repo
 cp -r --update=none "$work/offsite/." /var/backups/ctrlz/repo/
-restore_full new-end --verify-key "$work/verify.pub"
+restore_full new-end --verify-key "$work/verify.pub" --stale-facts mistake
+for t in sessions refresh_tokens admin_sessions; do
+  want 0 "$(q "SELECT count(*) FROM ctrlz.$t WHERE revoked_at IS NULL;")" "open rows of $t after a restore with no facts"
+done
+want released "$(q "SELECT state FROM ctrlz.ip_claims WHERE cidr = '198.51.100.77/32';")" "the claim after a restore with no facts and --stale-facts"
+grep -q 'no facts: sessions_ended' "$work/new-end.log" || fail "the restore with no facts does not print what it ended"
+grep -q 'revoke again every node' "$work/new-end.log" || fail "the restore with no facts does not say what a person must repeat"
 # The secrets set went in, the hub's keys with it, so the restore says to make them again if the old server was stolen; a restore that
 # kept the live keys does not.
 grep -q 'ctrlz rotate hub-identity' "$work/new-end.log" || fail "the restore on a new server does not name ctrlz rotate hub-identity"
@@ -420,8 +456,13 @@ if "$h" backup verify --verify-key "$work/verify.pub" >/dev/null 2>&1; then fail
 runuser -u ctrlz-pull -- sh -c 'cat /var/backups/ctrlz/repo/catalog-*.jsonl >/dev/null' \
   || fail "the pull account cannot read the new repository"
 archive
+# A change that no `wal` run has archived: PostgreSQL hands it to the queue as step 3 stops it, the drain of the restore records it, and a
+# restore to the end of the WAL must replay it (9.6 step 3), although the catalog that the plan was made from does not name that segment.
+api more --name undrained
+undrained=$(api id --name undrained)
 restore_full from-new-chain --verify-key "$work/verify-new.pub"
 [ "$(new_timeline)" -gt "$second" ] || fail "the restore from the new repository made no new timeline"
+want 1 "$(q "SELECT count(*) FROM ctrlz.endpoints WHERE id = '$undrained';")" "the endpoint that only the drain of the restore archived"
 check_rows
 archive
 "$h" backup verify --all >"$work/verify.log" 2>&1 || { cat "$work/verify.log" >&2; fail "the new repository does not verify after a restore from it"; }
@@ -443,6 +484,57 @@ grep -qF "(pin $new_pin)" "$work/identity.log" || fail "the pin file and the com
 want 1 "$(q "SELECT count(*) FROM ctrlz.certificates WHERE kind = 'node_ca' AND state = 'active' AND rtrim(chain_pem, chr(10)) = '$(cat /srv/ctrlz/secrets/node_ca_pem)';")" "the node_ca row of the new node CA"
 [ "$(zone_ca)" != "$old_zone" ] || fail "the zone CA of the old key is still active"
 want 1 "$(q "SELECT count(*) FROM ctrlz.audit_log WHERE action = 'key.hub_identity_rotated';")" "the audit row of the new hub keys"
+
+# A base whose later WAL is gone (T407-backup-C1, what retention leaves of a Friday base): the windows call it a point, a time after it
+# is refused before anything stops, with the point by name, and the point is restored by a PostgreSQL that stops where the base is
+# consistent. Only a real recovery proves the last part: a recovery to a time over that WAL ends before its target and fails.
+echo "restore-e2e: a base whose later WAL was removed"
+last_line() { cat /var/backups/ctrlz/repo/catalog-*.jsonl | grep '"kind":"base"' | tail -n 1; }
+field() { last_line | sed "s/.*\"$1\":\"\([^\"]*\)\".*/\1/"; }
+"$h" backup run wal
+"$h" backup run base
+point=$(field end_time)
+first=$(q "SELECT pg_walfile_name('$(field start_lsn)'::pg_lsn);")
+last=$(q "SELECT pg_walfile_name('$(field end_lsn)'::pg_lsn);")
+archive
+sleep 2
+q "CREATE TABLE public.e2e_after_point (x int);"
+archive
+sleep 2
+hole=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+sleep 2
+"$h" backup run base
+next=$(q "SELECT pg_walfile_name('$(field start_lsn)'::pg_lsn);")
+archive
+removed=0
+for f in /var/backups/ctrlz/repo/wal/"${last%????????????????}"/*.zst.age; do
+  s=${f##*/}
+  s=${s%.zst.age}
+  [ "${#s}" = 24 ] || continue
+  if [ "$s" \> "$last" ] && [ "$s" \< "$next" ]; then
+    rm -- "$f"
+    removed=$((removed + 1))
+  elif [ "$s" \< "$first" ]; then
+    rm -- "$f" # and the older WAL, so that no window of an earlier base runs on up to this one
+  fi
+done
+[ "$removed" -ge 1 ] || fail "no segment between the two bases: the check would prove nothing"
+"$h" backup status >"$work/point-status.log" 2>&1 || { cat "$work/point-status.log" >&2; fail "backup status failed"; }
+grep -qF "the point $point alone" "$work/point-status.log" || { cat "$work/point-status.log" >&2; fail "backup status does not list the point $point"; }
+before=$(sha256sum /var/lib/ctrlz-ops/restore.json 2>/dev/null || echo none)
+rc=0
+"$h" restore full --to "$hole" --last-worked "$(date -u +%Y-%m-%dT%H:%M:%SZ)" --identity "$identity" >"$work/hole.log" 2>&1 || rc=$?
+want 1 "$rc" "restore full to a time whose WAL is gone"
+grep -qF -- "--to $point" "$work/hole.log" || { cat "$work/hole.log" >&2; fail "the refusal does not name the point $point"; }
+grep -q 'off-site copy' "$work/hole.log" || fail "the refusal does not name the off-site copy"
+want "$before" "$(sha256sum /var/lib/ctrlz-ops/restore.json 2>/dev/null || echo none)" "restore.json after a refusal"
+restore_full point --to "$point"
+grep -q 'point restore' "$work/point.plan" || fail "the plan does not say that it is a point restore"
+want 0 "$(q "SELECT count(*) FROM pg_tables WHERE tablename = 'e2e_after_point';")" "a table made after the point"
+has_history "$(new_timeline)" "the point restore"
+check_rows
+"$h" backup run wal
+"$h" backup run base
 
 # The key commands of the host (p7-admin-ops 10.10.9), on the restored stack.
 echo "restore-e2e: the key commands"

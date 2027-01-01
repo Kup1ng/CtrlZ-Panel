@@ -44,7 +44,7 @@ func TestMaybeBuildWritesTheSwapOfARequestRestoreOnly(t *testing.T) {
 	})
 	t.Run("an owed restore keeps its rows and writes no swap", func(t *testing.T) {
 		r, _, _, _, _ := failedBadRig(t)
-		released, _, err := r.cat.runOwedRestore(context.Background())
+		released, _, err := r.cat.runOwedRestore(context.Background(), false)
 		if err != nil || !released {
 			t.Fatalf("owed restore: released %v, err %v", released, err)
 		}

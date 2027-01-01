@@ -44,8 +44,19 @@ FROM ctrlz.analytics_purges
 WHERE (reason <> 'retention' AND done_at IS NULL AND raised_at < $1) OR (reason = 'retention' AND masked_at IS NULL AND COALESCE(applied_ts, raised_at) < $1)
 ORDER BY raised_at, id LIMIT $2`
 
+// qPurgesMasked is the Clears and account purges still waiting to be done, the latest masked first: the night takes the latest of their
+// before_ts to order its partition rewrites, and the ones masked last carry it.
 const qPurgesMasked = `SELECT tenant_id, id, endpoint_id, scope, reason, before_ts, redo_until, raised_at, applied_ts, masked_at
-FROM ctrlz.analytics_purges WHERE masked_at IS NOT NULL AND done_at IS NULL ORDER BY masked_at, id LIMIT $1`
+FROM ctrlz.analytics_purges WHERE masked_at IS NOT NULL AND done_at IS NULL AND reason <> 'retention' ORDER BY masked_at DESC, id LIMIT $1`
+
+// qPurgesDue is the masked purges whose 31 days have passed: from applied_ts for a Clear or an account purge (a row with none is not
+// due), from masked_at for a retention purge. It selects the due ones alone, since a settled row stays 31 more days and a capped read of
+// all masked rows would fill with them (RESTOREFIX-S3-2). By masked_at, because what holds a purge back is a partition masked before
+// that time: a row that is held never stands in front of one that is not.
+const qPurgesDue = `SELECT tenant_id, id, endpoint_id, scope, reason, before_ts, redo_until, raised_at, applied_ts, masked_at
+FROM ctrlz.analytics_purges WHERE masked_at IS NOT NULL AND done_at IS NULL
+AND ((reason = 'retention' AND masked_at <= $1) OR (reason <> 'retention' AND applied_ts <= $1))
+ORDER BY masked_at, id LIMIT $2`
 
 func scanPurges(rows pgx.Rows, masked bool) ([]PurgeRow, error) {
 	defer rows.Close()
@@ -99,9 +110,18 @@ func (g GlobalTx) PurgesStale(before time.Time, limit int) ([]PurgeRow, error) {
 	return scanPurges(rows, false)
 }
 
-// PurgesMasked lists the purges that are masked and not yet done: the ones that wait out the 31 days of the aggregates (7.3).
+// PurgesMasked lists up to limit of the masked Clears and account purges that are not yet done (7.3, qPurgesMasked).
 func (g GlobalTx) PurgesMasked(limit int) ([]PurgeRow, error) {
 	rows, err := g.tx.Query(g.ctx, qPurgesMasked, int32(limit))
+	if err != nil {
+		return nil, sanitize(err)
+	}
+	return scanPurges(rows, true)
+}
+
+// PurgesDue lists up to limit of the masked purges whose 31 days began at or before cutoff (7.3, qPurgesDue).
+func (g GlobalTx) PurgesDue(cutoff time.Time, limit int) ([]PurgeRow, error) {
+	rows, err := g.tx.Query(g.ctx, qPurgesDue, cutoff, int32(limit))
 	if err != nil {
 		return nil, sanitize(err)
 	}
@@ -131,6 +151,29 @@ func (g GlobalTx) PurgeMask(tenant, id uuid.UUID, at time.Time, used time.Time) 
 		return false, sanitize(err)
 	}
 	return tag.RowsAffected() == 1, nil
+}
+
+// applied_ts of a Clear or an account purge is the first night, at or after its mask, that left no aggregate partition unrewritten for any
+// reason but its TTL (7.3): the 31 days to done count from it. A retention purge keeps its own meaning of the column, the time of its last
+// complete pass, so it is never touched here. The first such night stands: a later one says nothing new about rows that are gone already.
+// It is one statement over every row that qualifies and not a walk of a list the night read: a capped list fills with the rows already
+// settled, which wait 31 days there, and the newer ones would never be recorded (RESTOREFIX-S3-2).
+const purgeUnsettled = ` reason <> 'retention' AND masked_at IS NOT NULL AND masked_at <= $2 AND done_at IS NULL AND applied_ts IS NULL`
+
+const qPurgesSettle = `UPDATE ctrlz.analytics_purges SET applied_ts = $1 WHERE id = ANY (ARRAY(SELECT id FROM ctrlz.analytics_purges
+   WHERE` + purgeUnsettled + keyOrder + ` LIMIT $3` + lockNoKeyUpdate + `)) AND` + purgeUnsettled
+
+// PurgesSettle records at on at most limit of the Clears and account purges, of every tenant, that were masked at or before maskedBy and
+// have no record yet, and returns how many. The caller repeats it, a transaction each, until it returns less than limit.
+func (g GlobalTx) PurgesSettle(maskedBy, at time.Time, limit int) (int, error) {
+	if limit < 1 {
+		return 0, errors.New("store: sweep batch size must be positive")
+	}
+	tag, err := g.tx.Exec(g.ctx, qPurgesSettle, at, maskedBy, int32(limit))
+	if err != nil {
+		return 0, sanitize(err)
+	}
+	return int(tag.RowsAffected()), nil
 }
 
 const qPurgeDone = `UPDATE ctrlz.analytics_purges SET done_at = $3 WHERE tenant_id = $1 AND id = $2 AND masked_at IS NOT NULL AND done_at IS NULL`

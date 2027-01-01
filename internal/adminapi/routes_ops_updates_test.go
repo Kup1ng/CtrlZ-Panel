@@ -193,6 +193,7 @@ func TestOpsListUpdatesSaysARollbackThatDidNotGoBack(t *testing.T) {
 	active := func(kind string, at time.Time) store.Bundle {
 		return store.Bundle{ID: uuid.New(), Kind: kind, Version: 9, State: "active", ActivatedAt: &at}
 	}
+	pair := []byte(`{"pair":true}`)
 	for _, c := range []struct {
 		name     string
 		requests []store.BundleRequest
@@ -218,15 +219,23 @@ func TestOpsListUpdatesSaysARollbackThatDidNotGoBack(t *testing.T) {
 			versions: []store.CatalogVersion{{State: "current", Trigger: "schedule", ReleasedAt: &after}},
 			want:     map[gen.UpdateClassName]string{"filters": "held"}},
 		{name: "a restore released before the request", requests: []store.BundleRequest{asked("filters", "held")},
-			versions: []store.CatalogVersion{{State: "current", Trigger: "restore", ReleasedAt: &before}},
+			versions: []store.CatalogVersion{{State: "current", Trigger: "restore", ReleasedAt: &before, Inputs: pair}},
 			want:     map[gen.UpdateClassName]string{"filters": "held"}},
 		{name: "the restore released since", requests: []store.BundleRequest{asked("filters", "import_failed")},
-			versions: []store.CatalogVersion{{State: "current", Trigger: "restore", ReleasedAt: &after}}},
+			versions: []store.CatalogVersion{{State: "current", Trigger: "restore", ReleasedAt: &after, Inputs: pair}}},
 		// A later build replaces the restore as the current version, and the restore still went back.
 		{name: "a restore released since, then a daily build", requests: []store.BundleRequest{asked("filters", "import_failed")},
-			versions: []store.CatalogVersion{{State: "current", Trigger: "schedule", ReleasedAt: &after}, {State: "previous", Trigger: "restore", ReleasedAt: &after}}},
+			versions: []store.CatalogVersion{{State: "current", Trigger: "schedule", ReleasedAt: &after}, {State: "previous", Trigger: "restore", ReleasedAt: &after, Inputs: pair}}},
 		{name: "a restore that failed after its release", requests: []store.BundleRequest{asked("filters", "held")},
-			versions: []store.CatalogVersion{{State: "failed", Trigger: "restore", ReleasedAt: &after}}, want: map[gen.UpdateClassName]string{"filters": "held"}},
+			versions: []store.CatalogVersion{{State: "failed", Trigger: "restore", ReleasedAt: &after, Inputs: pair}}, want: map[gen.UpdateClassName]string{"filters": "held"}},
+		// One source put back, of the filters or of the services, and the restore the worker owes after a refused build: neither is what the
+		// rollback was asked to do, and the unwanted list may still be in use.
+		{name: "a restore of one source since", requests: []store.BundleRequest{asked("filters", "files_missing")},
+			versions: []store.CatalogVersion{{State: "current", Trigger: "restore", ReleasedAt: &after, Inputs: []byte(`{"swap":[{"source":"base"}]}`)}},
+			want:     map[gen.UpdateClassName]string{"filters": "files_missing"}},
+		{name: "an owed restore since", requests: []store.BundleRequest{asked("filters", "import_failed")},
+			versions: []store.CatalogVersion{{State: "current", Trigger: "restore", ReleasedAt: &after, Inputs: []byte(`{}`)}},
+			want:     map[gen.UpdateClassName]string{"filters": "import_failed"}},
 		{name: "a services request of an earlier release", requests: []store.BundleRequest{asked("services", "held")}},
 	} {
 		r := newOpsRig(t)

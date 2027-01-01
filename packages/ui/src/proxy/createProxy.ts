@@ -198,6 +198,11 @@ export function createProxy(cfg: ProxyConfig) {
     // gate and of next-intl carry them too, so every answer of this proxy has the same set.
     response.headers.set("Content-Security-Policy", csp);
     for (const [name, value] of Object.entries(securityHeaders(cfg.app))) response.headers.set(name, value);
+    // Next writes the target as the body of a redirect, chunked and with no media type. The edge guesses one when the body is there before it sends
+    // the headers and sends none when it is not, so the same redirect had a Content-Type in some answers only (run 53071149698).
+    if (response.status >= 300 && response.status < 400 && response.headers.has("location") && !response.headers.has("content-type")) {
+      response.headers.set("content-type", "text/plain; charset=utf-8");
+    }
     return response;
   };
 }

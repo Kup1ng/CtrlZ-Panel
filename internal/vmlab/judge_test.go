@@ -642,8 +642,11 @@ func judgeScan(node string, rows [][]string, plan [][3]string, own []string) []s
 
 // ---- host filter (T-005, 7.5) ---------------------------------------------------------------------------------------
 
-// judgeHostFilter reads hostfilter.tsv rows (phase, fault present 0|1, seconds): no fault before, the fault raised after a
-// foreign drop rule within the agent's period plus the hub's beat, and cleared after the rule was removed.
+// judgeHostFilter reads hostfilter.tsv rows (phase, value, seconds): no fault before, the fault raised after a foreign drop rule
+// within the agent's period plus the hub's beat, and cleared after the rule was removed. The value is the fault (0|1), except in
+// two rows. `node` says which detector the node under test has (new|old). For a new one `found` is 1 when the runbook's grep of
+// the journal named the chain of the rule, and `harmless` is the fault after the rule went while rules that must not count stood
+// (0 is right). An old node has neither, and both rows say `-`: written down, not judged.
 func judgeHostFilter(rows [][]string) []string {
 	var p problems
 	want := []struct {
@@ -658,6 +661,28 @@ func judgeHostFilter(rows [][]string) []string {
 		}
 		got[r[0]] = r
 	}
+	switch node := got["node"]; {
+	case node == nil:
+		p.add("hostfilter", "the phase node was not recorded")
+	case node[1] == "new":
+		want = append(want, struct {
+			phase   string
+			present string
+		}{"found", "1"}, struct {
+			phase   string
+			present string
+		}{"harmless", "0"})
+	case node[1] == "old":
+		want = append(want, struct {
+			phase   string
+			present string
+		}{"found", "-"}, struct {
+			phase   string
+			present string
+		}{"harmless", "-"})
+	default:
+		p.add("hostfilter", "which detector the node has was not read: %q", node[1])
+	}
 	for _, w := range want {
 		r, ok := got[w.phase]
 		if !ok {
@@ -665,7 +690,11 @@ func judgeHostFilter(rows [][]string) []string {
 			continue
 		}
 		if r[1] != w.present {
-			p.add("hostfilter", "in the phase %s the host_filter fault was %s, want %s", w.phase, r[1], w.present)
+			if w.phase == "found" {
+				p.add("hostfilter", "the journal line of the rule found: got %s, want %s", r[1], w.present)
+			} else {
+				p.add("hostfilter", "in the phase %s the host_filter fault was %s, want %s", w.phase, r[1], w.present)
+			}
 		}
 		if secs, err := strconv.Atoi(r[2]); err != nil || secs < 0 || secs > 15*60 {
 			p.add("hostfilter", "the phase %s took %q seconds, want at most 900 (10 minute check and one beat)", w.phase, r[2])

@@ -35,7 +35,7 @@ func TestRefusedOwedRestoreDoesNotLetTheHourlyBuildReleaseTheBadInputs(t *testin
 	r, a, b, _, goodV := failedBadRig(t)
 	r.cat.cfg.Lab = false // the floors of S11 refuse the restore build
 	ctx := context.Background()
-	released, _, err := r.cat.runOwedRestore(ctx)
+	released, _, err := r.cat.runOwedRestore(ctx, false)
 	if err != nil || released {
 		t.Fatalf("owed restore: released %v, err %v (the build was meant to be refused)", released, err)
 	}
@@ -169,7 +169,7 @@ func TestStoppedOwedRestoreIsPaidAfterTheRestart(t *testing.T) {
 	if a.State != revAccepted || b.State != revPrevious {
 		t.Fatalf("setup: good %s, failed %s", a.State, b.State)
 	}
-	released, _, err := r.cat.runOwedRestore(context.Background())
+	released, _, err := r.cat.runOwedRestore(context.Background(), false)
 	if err != nil || !released {
 		t.Fatalf("the owed restore after the restart: released %v, err %v", released, err)
 	}

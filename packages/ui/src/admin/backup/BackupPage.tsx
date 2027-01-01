@@ -91,11 +91,23 @@ function BackupBody({view}: {view: BackupView}) {
         ) : null}
         <Facts
           rows={[
-            {id: "window", label: t("backup.window"), value: view.window_from && view.window_to ? t("backup.windowRange", {from: format.dateTime(view.window_from), to: format.dateTime(view.window_to)}) : none},
+            {
+              id: "window",
+              label: t("backup.window"),
+              value:
+                view.window_from && view.window_to
+                  ? // The newest window can be one second: the end of a base whose later log is not there.
+                    view.window_from === view.window_to
+                    ? t("backup.windowPoint", {when: format.dateTime(view.window_from)})
+                    : t("backup.windowRange", {from: format.dateTime(view.window_from), to: format.dateTime(view.window_to)})
+                  : none,
+            },
             {id: "complete", label: t("backup.completeSet"), value: view.complete_set_at ? format.dateTime(view.complete_set_at) : none},
             {id: "acked", label: t("backup.offSite"), value: view.acked_at ? t("backup.ackedAt", {when: format.relative(view.acked_at)}) : none},
           ]}
         />
+        {/* The page shows the newest window alone; older ones, the weekly points among them, are listed on the server. */}
+        <p className="text-muted text-xs">{t("backup.windowOlder")}</p>
       </NodeCard>
       <NodeCard title={t("backup.objects.title")} description={t("backup.objects.text")} testId="backup-objects">
         {view.objects.length === 0 ? (

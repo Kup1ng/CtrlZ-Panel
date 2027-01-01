@@ -36,6 +36,8 @@ func TestReopenPurgesOnTheRealSchema(t *testing.T) {
 		wantOpenAfter bool // the row ends open (masked_at NULL)
 		applied       any
 		name          string
+		// wantUnsettled is a row that stays masked and loses applied_ts all the same: its 31 days have to start again (7.3).
+		wantUnsettled bool
 	}
 	idOf := func(n int) string { return fmt.Sprintf("00000000-0000-7000-8000-%012d", n) }
 	rows := []row{
@@ -52,6 +54,9 @@ func TestReopenPurgesOnTheRealSchema(t *testing.T) {
 		// Tenant B holds the same key as A's row 2: the tenants are judged alone, so B's row reopens as well, and B's row before the cut stays.
 		{name: "B same key as A row 2, masked after", id: idOf(8), tenant: h.B.Tenant, endpoint: ep, scope: "raw", reason: "clear", masked: after, done: after, wantReopened: true},
 		{name: "B masked before the cut", id: idOf(9), tenant: h.B.Tenant, scope: "all", reason: "clear", masked: before, done: before, wantReopened: false},
+		// A Clear that waits out its 31 days behind a newer open one of its key: it can not reopen, and what it recorded of the old disk goes.
+		{name: "B masked and not done behind an open row", id: idOf(12), tenant: h.B.Tenant, scope: "raw", reason: "clear", masked: before, applied: before, wantUnsettled: true},
+		{name: "B the newer open row of that key", id: idOf(13), tenant: h.B.Tenant, scope: "raw", reason: "clear", wantOpenAfter: true},
 	}
 	for _, r := range rows {
 		applied := r.applied
@@ -92,6 +97,9 @@ func TestReopenPurgesOnTheRealSchema(t *testing.T) {
 		}
 		if !r.wantReopened && !r.wantOpenAfter && masked == nil {
 			t.Errorf("%s: a row that should stay was changed", r.name)
+		}
+		if r.wantUnsettled && applied != nil {
+			t.Errorf("%s: it keeps applied_ts, so it would be done 31 days after a night that judged another disk", r.name)
 		}
 	}
 	// The unique index holds: one open row per key and tenant.

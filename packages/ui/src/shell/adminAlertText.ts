@@ -1,4 +1,5 @@
 import type {AlertRow} from "@ctrlz/api-client/admin/hooks/alerts.ts";
+import {UPDATE_CLASSES} from "@ctrlz/api-client/admin/hooks/opsTypes.ts";
 import {isUuid} from "@ctrlz/api-client/hooks/support.ts";
 
 import {ACME_ACCOUNT_CAS, acmeAccountWords, CERT_ALERT_KEYS, CERT_ALERT_KINDS} from "../admin/updates/opsParts.ts";
@@ -32,6 +33,15 @@ export const isSmsAlert = (alert: Pick<AlertRow, "kind">): boolean => SMS_KINDS.
 const TRUST_KINDS = new Set(["trust_expiring", "trust_critical"]);
 const TRUST_SUBJECTS = ["root", "bundle", "policy", "catalog"] as const;
 
+// p6-ops 6.6: the three alerts of an update class, whose `class` (and `key`) is a closed word.
+const UPDATE_KINDS = new Set(["update_failed", "update_stale", "update_available"]);
+
+/** The jobs of the worker's periodic runner (internal/worker/periodic), a closed set. A job this page does not know reads as `other`. */
+export const PERIODIC_JOBS = [
+  "ddns", "enrollments", "expired_rules", "free_counters", "schedule_horizon", "log_pruning", "block_sweep",
+  "analytics_sweep", "feedback_sweep", "erasure_sweep", "ops_runs_sweep", "cleanup", "phone_changes", "block_roots",
+] as const;
+
 export type AlertText = {
   /** A key under `admin.alerts`. */
   titleKey: string;
@@ -40,12 +50,13 @@ export type AlertText = {
   /**
    * `node`, `account` and `profile` are the first eight characters of the ids, enough to find a node in the node list or a profile on its
    * account. `endpoint` and `tenant` are the whole ids of a cut Endpoint and its account (endpoint_dns_cut), since there are too many to find
-   * one by a part. Each is empty for an alert that names none. Ids and no names: a name is the account's own words.
+   * one by a part. Each is empty for an alert that names none. Ids and no names: a name is the account's own words. `count` is how many
+   * things an alert of the catalogue is about, and 0 where it counts none.
    */
-  values: {provider: string; node: string; account: string; profile: string; endpoint: string; tenant: string};
+  values: {provider: string; node: string; account: string; profile: string; endpoint: string; tenant: string; count: number};
   /** A key under `admin.alerts` whose words are the `{cause}` of the text. */
   causeKey?: string;
-  /** A key under `admin.alerts` whose words are the `{subject}` of the title of a trust, certificate or certificate account alert. */
+  /** A key under `admin.alerts` whose words are the `{subject}` of the title: what of the root of trust, which certificate or authority, update class or job. */
   subjectKey?: string;
   /** The alert is about the root of trust, so the banner leads to the Trust page. */
   trustPage?: boolean;
@@ -72,7 +83,8 @@ export function alertText(alert: Pick<AlertRow, "kind" | "params">, known: (key:
   // The hub raises most node alerts with `node_id` and three (node_stream_lost, node_cannot_resolve, node_revocation_pending)
   // with `node`; both name the same node. Some name it in `key` alone (NODE_IN_KEY).
   const rawNode = param(alert, "node_id") ?? param(alert, "node") ?? (NODE_IN_KEY.has(alert.kind) ? param(alert, "key") : undefined);
-  const rawTenant = param(alert, "tenant_id");
+  // The purge that a hold stopped names its account in `id` (internal/worker/analytics); every other alert about an account in `tenant_id`.
+  const rawTenant = param(alert, "tenant_id") ?? (alert.kind === "account_purge_held" ? param(alert, "id") : undefined);
   const accountId = typeof rawTenant === "string" && isUuid(rawTenant) ? rawTenant : undefined;
   const rawProfile = param(alert, "profile_id");
   const profile = typeof rawProfile === "string" ? rawProfile.slice(0, 8) : "";
@@ -87,7 +99,13 @@ export function alertText(alert: Pick<AlertRow, "kind" | "params">, known: (key:
     profile,
     endpoint: id("endpoint_id"),
     tenant: id("tenant_id"),
+    count: 0,
   };
+  // `catalog_change_held` has two shapes (internal/catalog/importer/alerts.go): a held revision names its source in `subject`; the services
+  // that kept their old rows name none, and their number travels as `version`.
+  const services = alert.kind === "catalog_change_held" && param(alert, "subject") === undefined;
+  const count = param(alert, services ? "version" : "count");
+  if (typeof count === "number") values.count = count;
 
   // T-403: a profile the compiler refuses, or an account it could not compile at all. The reason of both is `profile_failed`; an alert
   // raised before it named the account has none, and reads as the generic line.
@@ -131,6 +149,26 @@ export function alertText(alert: Pick<AlertRow, "kind" | "params">, known: (key:
   // name an account, so one that names none would show them with their placeholders unfilled.
   if (alert.kind === "compiler" && code !== undefined && code !== "profile_failed" && known(`compiler_${code}.title`)) {
     return {titleKey: `compiler_${code}.title`, textKey: known(`compiler_${code}.text`) ? `compiler_${code}.text` : undefined, values, code};
+  }
+  if (services && known("catalog_services_held.title")) return {titleKey: "catalog_services_held.title", textKey: "catalog_services_held.text", values, code};
+  // The periodic runner raises one kind for all it does, and the reason says what happened.
+  if (alert.kind === "periodic" && code !== undefined && known(`periodic_${code}.title`)) {
+    const job = param(alert, "job");
+    const subjectKey = code !== "job_failed" ? undefined : `periodic_jobs.${PERIODIC_JOBS.find((name) => name === job) ?? "other"}`;
+    return {titleKey: `periodic_${code}.title`, textKey: `periodic_${code}.text`, values, code, subjectKey, accountId};
+  }
+  // The revocation job shares its kind with the alert of one address it had to leave, which is no failed job.
+  if (alert.kind === "node_revoked" && code === "authorized_kept" && known("node_revoked_authorized_kept.title")) {
+    return {titleKey: "node_revoked_authorized_kept.title", textKey: "node_revoked_authorized_kept.text", values, code, accountId};
+  }
+  if (UPDATE_KINDS.has(alert.kind) && known(`${alert.kind}.title`)) {
+    const key = param(alert, "class") ?? param(alert, "key");
+    const subject = UPDATE_CLASSES.find((name) => name === key) ?? "other";
+    return {titleKey: `${alert.kind}.title`, textKey: `${alert.kind}.text`, values, code, subjectKey: `update_classes.${subject}`};
+  }
+  if (alert.kind === "host_firewall" && known("host_firewall.title")) {
+    const cause = `host_firewall.causes.${code}`;
+    return {titleKey: "host_firewall.title", textKey: "host_firewall.text", values, code, causeKey: known(cause) ? cause : "host_firewall.causes.other"};
   }
   if (known(`${alert.kind}.title`)) {
     // An alert about an account names it in `tenant_id`, and the banner then links to it.

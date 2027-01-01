@@ -218,10 +218,17 @@ func Decode(b []byte) (*Facts, error) {
 // Pin writes the facts to dir as a file of its own (0600, created exclusively, never over another) and returns its path and SHA-256. The
 // file holds sealed keys as stored, password hashes and phone numbers: it is as secret as a base (9.7), lives in the ops directory (0700,
 // root) and is removed when the restore ends or is aborted.
-func Pin(dir string, f *Facts) (path, sum string, err error) {
+func Pin(dir string, f *Facts) (path, sum string, err error) { return pin(dir, f, MaxFile) }
+
+// pin is Pin with the limit as a value, so that a test reaches it with a small file.
+func pin(dir string, f *Facts, limit int) (path, sum string, err error) {
 	b, err := f.Encode()
 	if err != nil {
 		return "", "", err
+	}
+	// Asked here, in step 2 with nothing moved yet: Load refuses such a file only at step 8, after the data has been moved aside.
+	if len(b) > limit {
+		return "", "", errors.New("facts: the facts are over the size limit of the pinned file")
 	}
 	var r [8]byte
 	if _, err := rand.Read(r[:]); err != nil {

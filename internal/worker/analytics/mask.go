@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"regexp"
 	"sort"
+	"strconv"
+	"strings"
 	"time"
 
 	reader "github.com/Kup1ng/CtrlZ-Panel/internal/analytics"
@@ -21,18 +23,56 @@ const (
 	maskBytesPerNight = 20 << 30
 	// maskMinFree is the fraction of the disk that must stay free after the copy of a partition the rewrite makes.
 	maskMinFree = 0.20
-	// maskSkipTTL is the TTL horizon below which a partition is left to drop by itself.
+	// maskSkipTTL is the horizon within which a partition is left to drop by itself.
 	maskSkipTTL = 31 * 24 * time.Hour
+	// dropSlack is what a drop may come after the last expiry: the server looks for expired parts every few hours, and a Date bucket
+	// expires by the server's own day.
+	dropSlack = 24 * time.Hour
 )
 
 // partitionID is what ClickHouse names a partition in system.parts: letters, digits, underscores and dashes. The text is the server's
 // own, but it goes into a statement that takes no parameter, so it is checked.
 var partitionID = regexp.MustCompile(`^[A-Za-z0-9_-]{1,128}$`)
 
-func (j *Janitor) maskPass(ctx context.Context, now time.Time, open, masked []store.PurgeRow, stuck givenUp) error {
+// DropsBy is the time by which a partition of an aggregate table has dropped, whatever rows it still receives: the end of the month or
+// week its key names, plus the TTL its key names (0002: (ttl_months, month) or (ttl_full_days, Monday)). It is not read from the rows
+// present: a period that is still open keeps receiving them, so their latest expiry, and with it the drop of the whole partition, moves
+// later every day, and a purge left to it would be called done while its rows were still on the disk (T407-admin-C1). It answers false
+// for a key that is not of that form.
+func DropsBy(table, partitionID string) (time.Time, bool) {
+	ttlText, period, ok := strings.Cut(partitionID, "-")
+	ttl, err := strconv.Atoi(ttlText)
+	if !ok || err != nil || ttl < 0 || ttl > 255 {
+		return time.Time{}, false
+	}
+	var end time.Time
+	switch reader.Table(table) {
+	case reader.TableCounts, reader.TableCategory:
+		month, err := time.Parse("200601", period)
+		if err != nil {
+			return time.Time{}, false
+		}
+		end = month.AddDate(0, 1+ttl, 0)
+	case reader.TableReason, reader.TableGeo, reader.TableDomain:
+		monday, err := time.Parse("20060102", period)
+		if err != nil {
+			return time.Time{}, false
+		}
+		end = monday.AddDate(0, 0, 7+ttl)
+	default:
+		return time.Time{}, false
+	}
+	return end.Add(dropSlack), true
+}
+
+// maskPass rewrites what the night allows and says whether it left nothing: false when a partition that holds a mask stays for any reason
+// but its TTL (the night's budget, the disk, a table given up, a failed statement, the window's end). Only such a night lets the 31 days
+// of a Clear or an account purge begin (Store.Settle): a partition that stays masked may hold their rows, and its modification_time does not
+// say (every later DELETE on the table gives every part a new one).
+func (j *Janitor) maskPass(ctx context.Context, now time.Time, open, masked []store.PurgeRow, stuck givenUp) (bool, error) {
 	parts, err := j.ch.MaskedParts(ctx)
 	if err != nil {
-		return fmt.Errorf("read parts: %w", err)
+		return false, fmt.Errorf("read parts: %w", err)
 	}
 	// Partitions of a Clear or an account purge go first, since those are the ones whose rows a person asked to be gone; then the
 	// oldest. A Clear's rows are those below its floor, so a partition that starts below the latest such floor is one of them.
@@ -43,12 +83,18 @@ func (j *Janitor) maskPass(ctx context.Context, now time.Time, open, masked []st
 		}
 	}
 	var todo []Part
+	left := false
 	for _, p := range parts {
-		if !partitionID.MatchString(p.PartitionID) || !isAggregate(p.Table) {
+		if !isAggregate(p.Table) {
 			continue
 		}
-		// A partition whose last row expires within 31 days drops by itself, with the rows of the purge in it.
-		if !p.TTLEnd.IsZero() && p.TTLEnd.Before(now.Add(maskSkipTTL)) {
+		if !partitionID.MatchString(p.PartitionID) {
+			left = true // never rewritten, so what it holds stays
+			continue
+		}
+		// A partition that drops within 31 days however many rows still arrive takes the rows of the purge with it. Every other one,
+		// an open month or week included, is rewritten.
+		if end, ok := DropsBy(p.Table, p.PartitionID); ok && end.Before(now.Add(maskSkipTTL)) {
 			continue
 		}
 		todo = append(todo, p)
@@ -62,7 +108,7 @@ func (j *Janitor) maskPass(ctx context.Context, now time.Time, open, masked []st
 	})
 	owed, err := j.owedRewrites(ctx)
 	if err != nil {
-		return err
+		return false, err
 	}
 	date, _, _ := nightWindow(now)
 	spent := j.spentIn(date)
@@ -73,14 +119,16 @@ func (j *Janitor) maskPass(ctx context.Context, now time.Time, open, masked []st
 		}
 		t := reader.Table(p.Table)
 		if stuck[t] || spent+p.Bytes > maskBytesPerNight {
+			left = true
 			continue
 		}
 		// The rewrite is a copy: the disk must keep a fifth free with the copy on it, looked at again for each partition.
 		d, err := j.ch.Disk(ctx)
 		if err != nil {
-			return fmt.Errorf("read disk: %w", err)
+			return false, fmt.Errorf("read disk: %w", err)
 		}
 		if d.Total == 0 || float64(d.Free)-float64(owed)-float64(p.Bytes) < maskMinFree*float64(d.Total) {
+			left = true
 			continue
 		}
 		if err := j.waitFree(ctx, t); err != nil {
@@ -111,7 +159,8 @@ func (j *Janitor) maskPass(ctx context.Context, now time.Time, open, masked []st
 		}
 		owed -= j.rewriteEnded(t)
 	}
-	return errors.Join(errs...)
+	// Every failed statement and wait is in errs, so an error is a partition left too. A window that ended leaves what was not reached.
+	return !left && len(errs) == 0 && ctx.Err() == nil, errors.Join(errs...)
 }
 
 // owedRewrites forgets the rewrites of the tables that have nothing running any more and returns the bytes of the others: copies the
@@ -186,13 +235,21 @@ func isAggregate(table string) bool {
 	return false
 }
 
-// donePass marks a masked purge done once 31 days have passed since its removal and no aggregate partition that held a mask before the
-// removal is left: the partitions skipped for their TTL have dropped by then, and the rest were rewritten. What is left a day later
-// raises purge_backlog at 35 days.
+// donePass marks a masked purge done, which closes an erasure, only once its rows are gone. For a Clear or an account purge that is 31
+// days after the first night that left nothing unrewritten (applied_ts, Store.Settle): the partitions skipped for their TTL have dropped by
+// then. A retention purge counts from masked_at; it closes no promise to a person. Both also wait while an aggregate partition masked
+// before masked_at is left. What is not done at 35 days raises purge_backlog.
 func (j *Janitor) donePass(ctx context.Context, now time.Time, masked []store.PurgeRow) error {
 	var due []store.PurgeRow
 	for _, p := range masked {
-		if now.Sub(p.MaskedAt) >= doneAfter {
+		since := p.MaskedAt
+		if p.Reason != store.PurgeReasonRetention {
+			if p.AppliedTS.IsZero() {
+				continue // no night has yet left nothing of it
+			}
+			since = p.AppliedTS
+		}
+		if now.Sub(since) >= doneAfter {
 			due = append(due, p)
 		}
 	}

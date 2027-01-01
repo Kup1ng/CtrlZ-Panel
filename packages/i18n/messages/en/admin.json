@@ -504,6 +504,275 @@
     "acme_terms_changed": {
       "title": "The certificate authority changed its terms",
       "text": "Nothing stops. Open the automatic issuing settings on the Certificates page, read the new terms and accept them."
+    },
+    "catalog_source_stale": {
+      "title": "A source of the catalogue is out of date",
+      "text": "Its newest accepted data is older than the limit of the source. The catalogue keeps using it, so DNS goes on, but newer entries of that source are missing. New Domains is the exception: its list is emptied once it is too old, and that filter then blocks less. Open the Catalogue page, tab “Filters”: in the list of sources it reads Stale, Failing or Held. The alert closes by itself once a newer file is accepted; a source that comes only in a bundle gets one from a newer bundle on the Updates page."
+    },
+    "catalog_change_held": {
+      "title": "A new revision of a catalogue source waits for you",
+      "text": "A check held it back, and the catalogue keeps the accepted revision, so DNS is not affected. Open the Catalogue page, tab “Changes to confirm”, read why it was held, and accept or reject it. The alert closes by itself after that."
+    },
+    "catalog_services_held": {
+      "title": "{count, plural, one {# catalogue service kept its old rows} other {# catalogue services kept their old rows}}",
+      "text": "The new import would add or remove too many of their rows, so the previous rows stay and DNS goes on with them. Open the Catalogue page, tab “Changes to confirm”, and under “Services that kept their old rows” take the new rows if they are right. The alert closes by itself once no service keeps old rows."
+    },
+    "catalog_filter_unavailable": {
+      "title": "One of the filters of the catalogue has no data",
+      "text": "Users see it marked “Not available now” and cannot switch it on, and a profile that has it on may get no blocking from it. The rest of DNS works as before. There is one alert for each such filter. Open the Catalogue page, tab “Filters”: each filter without data is marked Unavailable, with its sources. The alert closes by itself with the first released version that has data for the filter."
+    },
+    "catalog_sentinel": {
+      "title": "A filter would have blocked a protected address",
+      "text": "While the catalogue was built, {count, plural, one {# entry of one filter was} other {# entries of one filter were}} left out, because a well-known address that must stay open would have been blocked. Users are not affected. The alert does not name the filter, and no page shows it yet. It closes by itself with the first released version that has to leave out none."
+    },
+    "catalog_build_failed": {
+      "title": "A version of the catalogue could not be built",
+      "text": "Nothing was released, so the version in use stays and DNS goes on with it. If no version was ever released, service and filter settings do not act on DNS yet. Open the Catalogue page, tab “Status”: if a version failed, it shows which and why. If none is shown, a file the build needs may be missing on the panel server: check its disk and the worker log. The alert closes by itself with the next release."
+    },
+    "catalog_restored": {
+      "title": "An earlier catalogue was put back",
+      "text": "An administrator went back to an earlier version or source, or the nodes could not apply the newest version and the panel took it out of use by itself. DNS keeps working with the catalogue in force. If nobody asked for a restore, open the Catalogue page, tab “Status”, to see which version failed and why. The alert stays until the next release that is not a restore."
+    },
+    "catalog_failed": {
+      "title": "The current catalogue could not be sent to the nodes",
+      "text": "The compiler refused the released version, so the nodes keep the catalogue they had and DNS goes on with it. Open the Catalogue page, tab “Status”, and build a new version; check the compiler log if it happens again. The alert closes by itself with the next release."
+    },
+    "backup_status_stale": {
+      "title": "The state of the backups is not being reported",
+      "text": "The backup status from the server is missing, cannot be read or is older than 15 minutes, so nobody can tell whether copies are still made. DNS is not affected. Check on the server that the backup timer runs, as “Backups” in the Technical documents says. Other backup alerts stay as they were until the status returns, and this one closes by itself then."
+    },
+    "backup_wal_late": {
+      "title": "The database log is not reaching the backup",
+      "text": "Changes of the last 15 minutes or more are not in the backup yet, and would be lost with the server. DNS is not affected. Open the Backup page and check the backup log on the server. The alert closes by itself once the log is copied again."
+    },
+    "backup_base_late": {
+      "title": "No full database backup for more than a day",
+      "text": "There has been no good base backup for more than 26 hours. DNS is not affected. Open the Backup page and check the backup log on the server. The alert closes by itself after a good base backup."
+    },
+    "backup_clickhouse_late": {
+      "title": "No statistics backup for more than a day",
+      "text": "There has been no good backup of the statistics database for more than 26 hours. DNS is not affected. Open the Backup page and check the backup log on the server. The alert closes by itself after a good backup."
+    },
+    "backup_gap": {
+      "title": "The recovery window has a hole",
+      "text": "A restore may not reach every moment of the window. DNS is not affected. Open the Backup page and check the backup log on the server. The alert closes by itself once a base backup is taken after the hole."
+    },
+    "backup_no_recipient": {
+      "title": "No key is set for the backups",
+      "text": "Backups have not been set up, or the setup did not finish, so no new copies are written. DNS is not affected. Set them up on the server as “Backups” in the Technical documents says. The alert closes by itself once a key is set."
+    },
+    "backup_recipients_changed": {
+      "title": "The keys that open the backups changed",
+      "text": "The list of keys was changed; the Backup page shows when. DNS is not affected. If you did not make this change, somebody else may be able to read the next copies: open the Backup page, compare the fingerprints of the keys, and see the compromise steps in the Technical documents. This alert is not closed by itself: acknowledge it once you have looked."
+    },
+    "backup_verify_failed": {
+      "title": "The check of the backups did not pass",
+      "text": "The last check failed, a copy differs from its record, or old copies were kept back because the server clock and the list of copies disagree. Do not rely on the copies until a check passes. DNS is not affected. Check the clock and the backup log on the server. The alert closes by itself once a check passes."
+    },
+    "audit_chain_broken": {
+      "title": "The audit log does not verify",
+      "text": "Records of the audit log do not match what the backups signed, or a signature is missing, so somebody may have changed them. DNS is not affected. Open the Backup page and the Audit page, and follow the compromise steps in the Technical documents. The alert closes by itself only once a check passes again."
+    },
+    "backup_no_offsite": {
+      "title": "The backups have no off-site copy",
+      "text": "No copy outside this server has ever been confirmed, so losing the server loses the backups too. DNS is not affected. Set up the off-site copy as “Backups” in the Technical documents says. The alert closes by itself after the first confirmation."
+    },
+    "backup_offsite_late": {
+      "title": "The off-site copy is behind",
+      "text": "It was last confirmed more than a day ago, or its newest complete set is more than 50 hours old. DNS is not affected. Check the machine that fetches the copy, and the Backup page. The alert closes by itself once it catches up."
+    },
+    "backup_disk": {
+      "title": "The backup disk is nearly full",
+      "text": "Less than 20 percent is free. Nothing that must still be kept is deleted to make room, so new backups fail once it is full. DNS is not affected. Give the disk more space; the Backup page shows what is free. The alert closes by itself."
+    },
+    "old_data_volume": {
+      "title": "The data from before a restore is removed soon",
+      "text": "The old data that a restore left on the server goes within two days. DNS is not affected. If you still need anything from it, see “Restore” in the Technical documents now; the Backup page shows until when it is kept. The alert closes by itself once it is gone."
+    },
+    "rehearsal_late": {
+      "title": "No restore has been tried for over a month",
+      "text": "There has been no good restore rehearsal for 32 days, so nobody knows that the backups restore. DNS is not affected. Run one as “Restore” in the Technical documents says. The alert closes by itself after a good rehearsal."
+    },
+    "upgrade_failed": {
+      "title": "The last upgrade or rollback failed",
+      "text": "Open the Upgrade page: it shows the run, the step where it stopped and what release is in use. Then check on the Nodes page that every node is serving, since a node where the run stopped may need attention. The alert closes by itself once a newer run succeeds."
+    },
+    "update_failed": {
+      "title": "Updating keeps failing: {subject}",
+      "text": "Three tries in a row, or a day of failures. The version in use is kept, so DNS goes on as before. The last error is on the Updates page. The alert closes by itself after a successful update."
+    },
+    "update_stale": {
+      "title": "Out of date: {subject}",
+      "text": "No good update arrived within the allowed age. The panel keeps using what it has, so DNS goes on with the older version. Open the Updates page and fetch it now, or bring a bundle in by hand. The alert closes by itself once a newer one is in."
+    },
+    "update_available": {
+      "title": "A newer version is available: {subject}",
+      "text": "Nothing is installed without your command, and DNS is not affected. The Updates page shows it. The alert closes by itself once the panel has that version."
+    },
+    "host_firewall": {
+      "title": "The node addresses for the panel server's firewall are out of date",
+      "text": "{cause}. DNS of the users is not affected, but a new node, or one whose address changed, may not be able to reach the panel. Check the Nodes page and the worker log. The alert closes by itself once the list is written in full again.",
+      "causes": {
+        "nodes_file_too_many": "There are more addresses than the firewall list can hold",
+        "nodes_file_proxy_source": "A node, or a host being enrolled, connects from a proxy address, which is never let in",
+        "nodes_file_write": "The list could not be written",
+        "nodes_file_read": "The list of nodes could not be read from the database",
+        "other": "The list is not current"
+      }
+    },
+    "purge_backlog": {
+      "title": "Removing old statistics is running late",
+      "text": "A clearing of statistics, the removal for an account, or the routine removal of old rows has not finished in 35 days, so data that should be gone may still be there. DNS is not affected. Check the statistics database and the worker log. This alert is not closed by itself: acknowledge it once it is done; it opens again while it is still late."
+    },
+    "account_purge_held": {
+      "title": "The data of an ending account was not removed",
+      "text": "Account {account} was being removed, but a hold or a suspension was placed on it after that began, so its data stays. Other accounts are not affected. Open the account and decide whether the hold should stay. This alert is not closed by itself, and after you acknowledge it, it opens again while the hold stays."
+    },
+    "erasure_overdue": {
+      "title": "An account erasure is overdue",
+      "text": "It is not finished 47 days after it was asked for, which is later than users are promised. DNS is not affected. Open the Users page, then “Erasures”: it is marked Overdue, with the steps it has passed. This alert is not closed by itself: acknowledge it once you have looked."
+    },
+    "periodic_job_failed": {
+      "title": "A background task failed: {subject}",
+      "text": "The worker runs it again at its next time, and DNS keeps answering. Check the worker log if it comes back. This alert is not closed by itself: acknowledge it once you have looked."
+    },
+    "periodic_ddns_injected": {
+      "title": "A Dynamic DNS name of account {account} answers with a block address",
+      "text": "One of its host names was answered with the address that a filtering network puts in, so that address was not authorised, and the account may be refused from its current address. Other accounts are not affected. Open the account, tab “Endpoints and addresses”. This alert is not closed by itself: acknowledge it once you have looked."
+    },
+    "periodic_ddns_too_many": {
+      "title": "A Dynamic DNS name of account {account} has too many addresses",
+      "text": "One of its host names answers with more addresses than are allowed, so its addresses were not updated. Other accounts are not affected. Open the account, tab “Endpoints and addresses”. This alert is not closed by itself: acknowledge it once you have looked."
+    },
+    "periodic_ddns_lookup_stale": {
+      "title": "A Dynamic DNS name of account {account} has not resolved for a day",
+      "text": "One of its host names has had no usable answer for 24 hours, so the authorised address may be out of date. Other accounts are not affected. Open the account, tab “Endpoints and addresses”, and check the name. This alert is not closed by itself: acknowledge it once you have looked."
+    },
+    "periodic_blob_gc_held": {
+      "title": "Node {node} is holding back the cleanup of old files",
+      "text": "For a day it has not applied newer configuration, so the panel keeps old files it would otherwise remove. Check on the Nodes page that the node is connected and up to date; until then it may serve older settings. This alert is not closed by itself: acknowledge it once you have looked."
+    },
+    "pair_change": {
+      "title": "The change of the node pair has not reached every account",
+      "text": "The job that moves accounts to the new pair failed or keeps failing, so some may not have the new addresses in their settings and got no notice. Check the database and the worker log. A later change of the pair runs it again. This alert is not closed by itself: acknowledge it once you have looked."
+    },
+    "domain_change": {
+      "title": "Not every account was told of the domain change",
+      "text": "The job that sends the notice failed or keeps failing, so some users may keep settings for the old domain without knowing. Check the database and the worker log; the Domain page shows the domain in force. This alert is not closed by itself: acknowledge it once you have looked."
+    },
+    "node_revoked": {
+      "title": "The cleanup after a revoked node is not finished",
+      "text": "The job that removes what a revoked node had reported failed or keeps failing, so some addresses it learned may still be authorised. Other DNS service goes on. Check the database and the worker log. This alert is not closed by itself: acknowledge it once you have looked."
+    },
+    "node_revoked_authorized_kept": {
+      "title": "An address learned by a revoked node was kept",
+      "text": "Account {account}, Endpoint {endpoint}: the address could not be removed, because the Endpoint needs at least one authorised address. The user was asked to review the addresses. Open the account if they need help. This alert is not closed by itself: acknowledge it once you have looked."
+    },
+    "plan_change": {
+      "title": "New plan limits have not reached every account",
+      "text": "The job that applies a changed plan failed or keeps failing, so some accounts may still have the old client limit on the nodes. DNS goes on. Check the database and the worker log. If the job finishes later the alert closes by itself; if it gave up, acknowledge it after you have looked."
+    },
+    "compiler_schedule_failed": {
+      "title": "A schedule could not be built",
+      "text": "The time zone of an Endpoint is unknown, so it keeps the schedule it had. DNS keeps answering. The alert does not name the account. This alert is not closed by itself: acknowledge it once you have looked."
+    },
+    "compiler_clients_cut": {
+      "title": "An Endpoint has more clients than the nodes can take",
+      "text": "The clients past the limit get the settings of the Endpoint and not their own. DNS keeps answering. The alert does not name the account. This alert is not closed by itself: acknowledge it once you have looked."
+    },
+    "compiler_authorized_cut": {
+      "title": "An Endpoint has more authorised addresses than the nodes can take",
+      "text": "The addresses past the limit are not sent to the nodes, so queries from them are not treated as authorised. The alert does not name the account. This alert is not closed by itself: acknowledge it once you have looked."
+    },
+    "compiler_prefix_refused": {
+      "title": "A stored address could not be sent to the nodes",
+      "text": "Queries from it are not treated as authorised; the other addresses work. The alert does not name the account. This alert is not closed by itself: acknowledge it once you have looked."
+    },
+    "compiler_claim_refused": {
+      "title": "A Plain DNS address could not be sent to the nodes",
+      "text": "Plain DNS from that address is not recognised; other addresses work. The alert does not name the account. This alert is not closed by itself: acknowledge it once you have looked."
+    },
+    "compiler_pair_table_refused": {
+      "title": "The new table of the node pair was refused",
+      "text": "The nodes keep the last valid table and DNS goes on, but the latest change of nodes or pair is not in force. Check the Pair page and the compiler log. This alert is not closed by itself: acknowledge it once you have looked."
+    },
+    "compiler_major_gate": {
+      "title": "A configuration format change waits for the nodes",
+      "text": "Not every node has reported that it can read the new format, so the panel keeps the old one and DNS goes on. Upgrade the nodes; the Upgrade page shows their versions. This alert is not closed by itself: acknowledge it once you have looked."
+    },
+    "compiler_record_cap": {
+      "title": "A large change was sent to the nodes in parts",
+      "text": "One change was larger than a single entry of the configuration log may be, so a node may briefly have only part of it. DNS keeps answering. This alert is not closed by itself: acknowledge it once you have looked."
+    },
+    "compiler_entry_too_large": {
+      "title": "A batch of changes did not fit the configuration log",
+      "text": "The compiler splits it; what cannot be split is left out, so some recent changes may not reach the nodes. DNS keeps answering with what the nodes have. Check the compiler log. This alert is not closed by itself: acknowledge it once you have looked."
+    },
+    "compiler_record_invalid": {
+      "title": "A setting was left out of the configuration",
+      "text": "The nodes would have refused it, so the Endpoint or address it belongs to keeps what it had. DNS keeps answering. Check the compiler log. This alert is not closed by itself: acknowledge it once you have looked."
+    },
+    "compiler_free_dns_refused": {
+      "title": "The free DNS settings were refused",
+      "text": "The settings in force stay, so free DNS works as before. Check them on the Nodes page, in the free DNS card. This alert is not closed by itself: acknowledge it once you have looked."
+    },
+    "compiler_artifact_write_failed": {
+      "title": "The compiler could not save its files",
+      "text": "An account keeps its earlier settings and DNS keeps answering with them; the compiler tries again by itself. Check the disk of the panel server and the compiler log. This alert is not closed by itself: acknowledge it once you have looked."
+    },
+    "compiler_block_page_refused": {
+      "title": "A custom block page could not be used",
+      "text": "It is not valid or too large, so its profile shows the default block page. Blocking works as before. The alert does not name the account. This alert is not closed by itself: acknowledge it once you have looked."
+    },
+    "compiler_load_failed": {
+      "title": "The compiler cannot read the configuration log",
+      "text": "Nodes get no new changes and keep answering DNS with what they have. The compiler tries again by itself. Check the database, the files of the panel server and the compiler log. This alert is not closed by itself: acknowledge it once you have looked."
+    },
+    "compiler_chain_broken": {
+      "title": "The configuration log is broken",
+      "text": "Its entries do not follow one another, so nodes may get no new changes; they keep answering DNS with what they have. See “Restore” in the Technical documents and the compiler log. This alert is not closed by itself: acknowledge it once you have looked."
+    },
+    "compiler_commit_failed": {
+      "title": "New changes cannot be written for the nodes",
+      "text": "Changes that users make do not reach the nodes until this works; DNS keeps answering with the earlier settings. The compiler tries again by itself. Check the database and the compiler log. This alert is not closed by itself: acknowledge it once you have looked."
+    },
+    "compiler_orphan_sweep": {
+      "title": "Records of no account were removed",
+      "text": "The configuration log held records that belonged to no account, and the compiler took them out. DNS of existing accounts is not affected. Check the compiler log if this comes back. This alert is not closed by itself: acknowledge it once you have looked."
+    },
+    "compiler_blob_gc_held": {
+      "title": "A node is holding back the cleanup of old files",
+      "text": "A node has not applied newer configuration, so old files are kept. Check on the Nodes page that every node is connected and up to date. This alert is not closed by itself: acknowledge it once you have looked."
+    },
+    "update_classes": {
+      "filters": "Filters",
+      "services": "Services",
+      "geoip": "Address geography",
+      "dnsroot": "DNS root zone",
+      "xray": "Xray",
+      "unbound": "Unbound",
+      "node": "Node software",
+      "panel": "Panel software",
+      "os": "System packages",
+      "certificate": "Certificates",
+      "other": "Part of the product"
+    },
+    "periodic_jobs": {
+      "ddns": "Dynamic DNS lookups",
+      "enrollments": "cleanup of node enrolments",
+      "expired_rules": "removing expired rules",
+      "free_counters": "free DNS counters",
+      "schedule_horizon": "Endpoint schedules",
+      "log_pruning": "configuration log cleanup",
+      "block_sweep": "block page cleanup",
+      "analytics_sweep": "statistics cleanup",
+      "feedback_sweep": "feedback cleanup",
+      "erasure_sweep": "erasure records cleanup",
+      "ops_runs_sweep": "backup and upgrade history cleanup",
+      "cleanup": "general cleanup",
+      "phone_changes": "phone number changes",
+      "block_roots": "block page roots",
+      "other": "an unnamed task"
     }
   },
   "users": {

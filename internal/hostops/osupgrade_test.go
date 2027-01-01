@@ -638,6 +638,18 @@ func TestOSUpgradeStartsAStackWhoseUnitIsNotActive(t *testing.T) {
 		t.Errorf("a running stack with an inactive unit was not started: %v", o.run.calls)
 	}
 
+	// A paused stack and one that restarts in a loop run too. Mutation: counting only "running".
+	for _, state := range []string{"paused", "restarting"} {
+		o = newOSKit(t, 0)
+		arch, _ = o.dockerSet(t)
+		o.run.containers = "api " + state + "  0\n"
+		cfg = o.cfg(arch)
+		cfg.Approve = func(OSPlan) error { return nil }
+		if _, err := OSUpgrade(ctx, cfg); err != nil || !o.run.did("systemctl", "start", "ctrlz-panel.service") {
+			t.Errorf("a %s stack with an inactive unit: %v, calls %v", state, err, o.run.calls)
+		}
+	}
+
 	// Stopped containers are a stopped panel.
 	o = newOSKit(t, 0)
 	arch, _ = o.dockerSet(t)

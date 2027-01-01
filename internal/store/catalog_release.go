@@ -257,13 +257,16 @@ func (g GlobalTx) CatalogVersionInState(state string) (CatalogVersion, bool, err
 	return v, ok, err
 }
 
-const qCatalogReleasedSince = `SELECT EXISTS (SELECT 1 FROM ctrlz.catalog_versions WHERE trigger = $1 AND state <> 'failed' AND released_at > $2)`
+const qCatalogPairRestoredSince = `SELECT EXISTS (SELECT 1 FROM ctrlz.catalog_versions
+WHERE trigger = 'restore' AND inputs->>'pair' = 'true' AND state <> 'failed' AND released_at > $1)`
 
-// CatalogReleasedSince says whether a version of one trigger went into use after at, whatever replaced it since: a later build retires a
-// restore, and the restore still happened. A version marked failed after its release is one the nodes never got. Rows are kept 90 days.
-func (g GlobalTx) CatalogReleasedSince(trigger string, at time.Time) (bool, error) {
+// CatalogPairRestoredSince says whether a restore of the whole pair went into use after at, whatever replaced it since: a later build retires
+// a restore, and the restore still happened. A restore of one source, and the restore the worker owes after a refused build, are not one: they
+// do not undo what a rollback was asked to. An owed restore that a rollback itself pays is marked as one. A version marked failed after its
+// release is one the nodes never got. Rows are kept 90 days.
+func (g GlobalTx) CatalogPairRestoredSince(at time.Time) (bool, error) {
 	var ok bool
-	err := g.tx.QueryRow(g.ctx, qCatalogReleasedSince, trigger, at).Scan(&ok)
+	err := g.tx.QueryRow(g.ctx, qCatalogPairRestoredSince, at).Scan(&ok)
 	return ok, sanitize(err)
 }
 

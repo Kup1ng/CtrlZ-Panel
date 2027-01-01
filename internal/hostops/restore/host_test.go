@@ -316,6 +316,38 @@ func TestReplayWithoutFactsRefusesAPointInTime(t *testing.T) {
 	}
 }
 
+// With no facts the flags still reach the database: the step runs the facts-free transaction with them, prints its counts and says what
+// only a person can repeat (T407-backup-C2; TestRestoreWithNoFactsEndsWhatWasOpen runs the statements on PostgreSQL). Mutations: the
+// branch printing that nothing applies and running nothing, or running without the flags; waiting changes of number left open; an item
+// dropped from the list of what to repeat, revoked nodes first of all (RESTOREFIX-S3-1).
+func TestReplayWithoutFactsEndsSessionsAndClaims(t *testing.T) {
+	h, r := newHost(t)
+	var sent []string
+	r.psql = func(s string) (string, error) {
+		sent = append(sent, s)
+		return "rep|sessions_ended|3|\nhead|5|abcd\n", nil
+	}
+	var said strings.Builder
+	h.Out = &said
+	if _, err := h.ReplayFacts(context.Background(), State{Flags: []string{"stale-facts:mistake"}}); err != nil {
+		t.Fatal(err)
+	}
+	if len(sent) == 0 {
+		t.Fatal("nothing was sent to the database")
+	}
+	for _, want := range []string{"('stale', '1')", "PERFORM pg_temp.end_sessions();", "pg_temp.release_stale_claims()", "UPDATE ctrlz.sessions SET revoked_at", "DELETE FROM ctrlz.auth_tickets;", "outcome = 'cancelled_system'", "COMMIT;"} {
+		if !strings.Contains(sent[0], want) {
+			t.Errorf("the script of a restore with no facts lacks %q", want)
+		}
+	}
+	for _, want := range []string{"no facts: sessions_ended 3", "repeat by hand", "changed passwords", "disabled admins", "revoke again every node", "change of a phone number",
+		"revoked invitations", "locked profiles", "cleared logs", "stricter log levels"} {
+		if !strings.Contains(said.String(), want) {
+			t.Errorf("the run does not say %q:\n%s", want, said.String())
+		}
+	}
+}
+
 func TestFlagsOfRestoreJSON(t *testing.T) {
 	o := optionsOf([]string{"closing-only:mistake", "stale-facts:compromise", "clickhouse"})
 	if !o.ClosingOnly || !o.Stale || o.Undelete {

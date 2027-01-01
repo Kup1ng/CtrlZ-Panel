@@ -173,7 +173,8 @@ sudo sh server.sh panel install --restore \
   --hub-host hub.example.com \
   --panel-host panel.example.com \
   --admin-host admin.example.com \
+  --ntp ntp1.example.com,ntp2.example.com \
   panel-<version>.ctrlz
 ```
 
-Give the names the old server had. A restore does not bring them back. Without `--panel-host` and `--admin-host` the restored server answers only `panel.localhost` and `admin.localhost`, and without `--hub-host` the nodes refuse the certificate of the hub.
+Give the names the old server had. A restore does not bring them back. Without `--panel-host` and `--admin-host` the restored server answers only `panel.localhost` and `admin.localhost`, and without `--hub-host` the nodes refuse the certificate of the hub. Give `--ntp` the time sources the old server had, too: a restore does not bring them back. With no source the panel serves the time of its own clock to the nodes, and when that clock drifts, admin codes are refused and the nodes follow it.

@@ -67,7 +67,8 @@ func Sources() []Source {
 		{Name: "endpoints", Table: "endpoints", Order: "tenant_id, id", Cols: []string{"tenant_id", "id", "resolver_id", "doh_token_ct", "doh_token_hash", "claim_link_hash", "claim_link_ct", "claim_link_key", "claim_link_at", "admin_state", "admin_hold", "legacy_dns", "require_authorized_ips", "authorize_secure_dns", "authorize_ddns", "expose_ip", "analytics_level"}},
 		{Name: "authorized_ips", Table: "authorized_ips", Order: "tenant_id, id", Cols: []string{"tenant_id", "id", "endpoint_id", "ddns_host_id"}},
 		{Name: "endpoint_ddns_hosts", Table: "endpoint_ddns_hosts", Order: "tenant_id, id", Cols: []string{"tenant_id", "id", "endpoint_id"}},
-		{Name: "clients", Table: "clients", Where: "analytics_level IS NOT NULL", Order: "tenant_id, id", Cols: []string{"tenant_id", "id", "analytics_level"}},
+		// Every client, one with no level of its own too: a level that was cleared after the point must be cleared again (T407-backup-S2).
+		{Name: "clients", Table: "clients", Order: "tenant_id, id", Cols: []string{"tenant_id", "id", "analytics_level"}},
 		{Name: "profiles_locks", Table: "profiles", Order: "tenant_id, id", Cols: []string{"tenant_id", "id", "lock_state", "lock_message", "lock_password_hash", "locked_by", "locked_at"}},
 		{Name: "ip_claims", Table: "ip_claims", Where: "state <> 'released'", Order: "tenant_id, id", Cols: []string{"tenant_id", "id", "state", "proof_method", "proven_at", "grace_until", "first_grace_at", "displaced_at", "approved_by_admin"}},
 		{Name: "invites", Table: "invites", Order: "id", Cols: []string{"id", "used_at", "revoked_at"}},
@@ -86,8 +87,9 @@ func Sources() []Source {
 		{Name: "webauthn_credentials", Table: "webauthn_credentials", Order: "tenant_id, id"},
 		{Name: "recovery_codes", Table: "recovery_codes", Order: "tenant_id, id"},
 		{Name: "api_tokens", Table: "api_tokens", Where: "revoked_at IS NULL AND (expires_at IS NULL OR expires_at > now())", Order: "tenant_id, id", Cols: []string{"tenant_id", "id", "allowed_ips", "expires_at", "revoked_at"}},
-		{Name: "setup_share_tokens", Table: "setup_share_tokens", Where: "revoked_at IS NULL AND expires_at > now()", Order: "tenant_id, id", Cols: []string{"tenant_id", "id"}},
-		{Name: "profile_download_tokens", Table: "profile_download_tokens", Where: "expires_at > now()", Order: "tenant_id, id", Cols: []string{"tenant_id", "id"}},
+		// A link is live as internal/store asks it: a spent one is not, and its count goes with it (T407-backup-S3).
+		{Name: "setup_share_tokens", Table: "setup_share_tokens", Where: "revoked_at IS NULL AND expires_at > now() AND uses < max_uses", Order: "tenant_id, id", Cols: []string{"tenant_id", "id", "uses"}},
+		{Name: "profile_download_tokens", Table: "profile_download_tokens", Where: "expires_at > now() AND uses < max_uses", Order: "tenant_id, id", Cols: []string{"tenant_id", "id", "uses"}},
 	}
 }
 

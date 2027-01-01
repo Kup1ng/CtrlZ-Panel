@@ -30,6 +30,15 @@ type State struct {
 	// BaseName is the object of the chosen base, so a resumed run extracts the same one even if retention ran in between.
 	BaseName string `json:"base_name"`
 	BaseLine int64  `json:"base_line"`
+	// Point says step 1 planned the point restore of that base (Plan.Point). A resume plans the same, whatever WAL the drain of step 3
+	// archived since.
+	Point bool `json:"point,omitempty"`
+	// WALEnd is the last WAL segment step 1 proved and listed. The drain of step 3 adds lines after it, and a hole among those ends a
+	// recovery to the end of the WAL but must not refuse the resume of a restore whose data has moved. An older restore.json has none.
+	WALEnd string `json:"wal_end,omitempty"`
+	// Repo is the `--repo DIR` of the run when that is not the server's own repository, or "". A resume without it would feed recovery
+	// from the server's repository, which is what the operator said not to read.
+	Repo string `json:"repo,omitempty"`
 	// PreRestore is where the data directory of the stopped system was moved to (step 3), or "" when there was none.
 	PreRestore string `json:"pre_restore,omitempty"`
 	// PreRestoreRemovedAt is when `restore cleanup` or the nightly run removed that directory (9.6 step 3).
@@ -37,6 +46,8 @@ type State struct {
 	StoppedAt           string `json:"stopped_at,omitempty"`
 	PromotedAt          string `json:"promoted_at,omitempty"`
 	ForkLSN             string `json:"fork_lsn,omitempty"`
+	// LastCommit is the time of the newest commit that a recovery to a time replayed (step 6), "" when not known.
+	LastCommit string `json:"last_commit,omitempty"`
 	// HeadID, CutHeadID and CutHeadHash are what step 8 learned from the audit chain, for the restore line of step 10.
 	HeadID      int64  `json:"head_id,omitempty"`
 	CutHeadID   int64  `json:"cut_head_id,omitempty"`
@@ -87,6 +98,15 @@ type State struct {
 	UndoneAt string `json:"undone_at,omitempty"`
 	// FinishedAt is an RFC 3339 UTC time once the restore is complete: hostlock.RestoreOpen accepts nothing else as closed.
 	FinishedAt string `json:"finished_at,omitempty"`
+}
+
+// Recorded is what step 1 of a resume is held to (Inputs.Resume), or nil when no base is recorded.
+func (s State) Recorded() *Recorded {
+	if s.BaseLine <= 0 {
+		return nil
+	}
+	// Moved by the rule that refuses `restore abort`.
+	return &Recorded{Line: s.BaseLine, Name: s.BaseName, Timeline: s.Timeline, WALEnd: s.WALEnd, Until: s.Until, Moved: s.Step >= 3 || s.PreRestore != ""}
 }
 
 // ErrNoRestore is returned by Load when there is no restore.json.

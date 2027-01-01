@@ -4,7 +4,7 @@ import {resolve} from "node:path";
 import type {APIRequestContext, APIResponse} from "@playwright/test";
 
 import {expect, test} from "../testing/guard.ts";
-import {rawGet, rawStalledPost} from "../testing/rawRequest.ts";
+import {rawGet, rawHead, rawStalledPost} from "../testing/rawRequest.ts";
 import {parseVerifyOrigins} from "./csp.ts";
 import {permissionsPolicy} from "./headers.ts";
 import {expectedPolicy} from "./expectedCsp.ts";
@@ -1393,7 +1393,15 @@ export function declareHeadersSpec({app, appDir}: Options): void {
       expect(big.status, "a 20 KB header is refused with 431 (Node's limit is 16 KB) and not passed on as a page").toBe(431);
       edge("the 431 of a 20 KB cookie", big);
       expect(one(big, "content-security-policy")[0], "the default CSP on the 431").toBe(DEFAULT_CSP);
-      const long = await rawGet(origin, "/fa/login", {"x-long": "x".repeat(20_000)});
+      // Node answers as soon as it has read 16 KB and closes its socket at once. When the rest of the header is still on its way, the kernel turns
+      // that close into a reset, so the edge may cut the body of the 431 it passes on, or find no answer at all and write its own 502 (reproduced
+      // with a Go proxy, a plain Node server and 1448 byte segments; seen in one run as "Error: aborted"). So the body is not read, and a 502 is asked again.
+      // What is held for every answer: it is never a page, and the edge's headers are on it.
+      let long = await rawHead(origin, "/fa/login", {"x-long": "x".repeat(20_000)});
+      for (let again = 0; long.status === 502 && again < 9; again++) {
+        edge("the edge's 502 for a 20 KB header", long);
+        long = await rawHead(origin, "/fa/login", {"x-long": "x".repeat(20_000)});
+      }
       expect(long.status, "a 20 KB header that is no cookie passes the edge and is Node's 431").toBe(431);
       edge("the 431 of a 20 KB header", long);
       expect(one(long, "content-security-policy")[0], "the default CSP on Node's 431").toBe(DEFAULT_CSP);

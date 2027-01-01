@@ -59,7 +59,8 @@ func TestStatusRowAfterABaseAndAWALSegment(t *testing.T) {
 	if _, err := r.env.BaseRun(ctx); err != nil {
 		t.Fatal(err)
 	}
-	r.queue("000000010000000000000001", "segment")
+	// The segment that holds the base's own WAL (the fake manifest ends at 0/3000100): without it nothing can be restored.
+	r.queue("000000010000000000000003", "segment")
 	rep, err := r.env.WALRun(ctx)
 	if err != nil {
 		t.Fatal(err)

@@ -72,6 +72,10 @@ func TestChangeUserPhoneFlow(t *testing.T) {
 	if n := r.count(t, `SELECT count(*) FROM ctrlz.audit_log WHERE action = 'user.phone_change_request' AND params::text LIKE '%' || $1 || '%'`, number[1:]); n != 0 {
 		t.Fatal("the number reached the audit log in full")
 	}
+	// Nor in part: the row outlives the account (T407-admin-S3). Mutation it catches: the masked number written into the chain again.
+	if n := r.count(t, `SELECT count(*) FROM ctrlz.audit_log WHERE action = 'user.phone_change_request' AND (params ? 'new_masked' OR params::text LIKE '%*%')`); n != 0 {
+		t.Fatal("a part of the number is in the permanent chain")
+	}
 
 	// A second act cannot shorten the wait or move it.
 	due := r.waiting(t, u)

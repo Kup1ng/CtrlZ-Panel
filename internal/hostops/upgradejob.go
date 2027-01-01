@@ -24,6 +24,10 @@ const (
 	// upgradeNodeWait is how long a run that is taken up again waits for the admin container before it watches the nodes: after a boot of
 	// the panel they need a moment to come back, and that must not read as a node that failed.
 	upgradeNodeWait = 5 * time.Minute
+	// backupFreshFor is how old the backup of an earlier process of the run may be when the panel moves, and backupReadyWait how long a
+	// backup that was made again waits for the minute run to show the WAL.
+	backupFreshFor  = time.Hour
+	backupReadyWait = 10 * time.Minute
 	// bootIDFile names the boot the kernel runs in.
 	bootIDFile = "/proc/sys/kernel/random/boot_id"
 )
@@ -250,6 +254,20 @@ func (r *upgradeRun) load(link string, booted bool) string {
 func (t ReleaseTree) asRecorded(st *UpgradeState) KeptRelease {
 	return KeptRelease{Name: st.To, Dir: filepath.Join(t.releases(), st.To), Info: release.ReleaseInfo{Release: st.To, Code: st.Code},
 		Manifest: &signv1.Manifest{Version: st.Manifest}}
+}
+
+// waitForAdmin waits, in the unit only, for the admin container to answer: after a boot the unit can be ahead of it, and a backup that
+// starts then would fail a healthy run.
+func (r *upgradeRun) waitForAdmin(ctx context.Context) {
+	env := r.env
+	if !r.job {
+		return
+	}
+	_, err := env.Admin.Nodes(ctx)
+	for until := env.Clock.Now().Add(upgradeNodeWait); err != nil && ctx.Err() == nil && env.Clock.Now().Before(until); {
+		env.Clock.Sleep(nodeReadEvery)
+		_, err = env.Admin.Nodes(ctx)
+	}
 }
 
 // waitForNodes gives the panel and the nodes time to come back before step 3 judges them.

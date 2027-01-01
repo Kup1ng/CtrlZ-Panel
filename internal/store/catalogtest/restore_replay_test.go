@@ -407,6 +407,7 @@ func TestRestoreReplayKeepsTheStatisticsChoiceOfADeletedAccount(t *testing.T) {
 // it registered through, the one to its number, and to the number it gave up those that are revoked, made before the account or revoked in the
 // newest database. The open invitation to that number made after the account stays, since it may be somebody else's by now. B, which lives on,
 // keeps every row. Catches: a row of the erased account left, and a statement that reaches the other tenant or a later invitation.
+// The newest database holds the invitations that a purge leaves: all of B's, and of A's the later ones (section 5 removes the others).
 func TestRestoreReplayRemovesTheTracesOfAnErasedAccount(t *testing.T) {
 	for _, closing := range []bool{false, true} {
 		t.Run(fmt.Sprintf("closing only %v", closing), func(t *testing.T) {
@@ -419,16 +420,24 @@ func TestRestoreReplayRemovesTheTracesOfAnErasedAccount(t *testing.T) {
 			a := account{l.old.A.Tenant, l.old.A.Phone, "+989141110001", "+989142220001", uuid.New()}
 			b := account{l.old.B.Tenant, l.old.B.Phone, "+989141110002", "+989142220002", uuid.New()}
 			for _, c := range []account{a, b} {
-				invite := func(id uuid.UUID, phone, values string) {
-					l.execOld(`INSERT INTO ctrlz.invites (id, token_hash, phone_e164, expires_at, accepted_tenant_id, used_at, revoked_at, created_at)
- VALUES ($1, sha256(uuid_send($1)), $2, now() + interval '1 day', `+values+`)`, id, phone)
-				}
+				const insert = `INSERT INTO ctrlz.invites (id, token_hash, phone_e164, expires_at, accepted_tenant_id, used_at, revoked_at, created_at)
+ VALUES ($1, sha256(uuid_send($1)), $2, now() + interval '1 day', `
+				invite := func(id uuid.UUID, phone, values string) { l.execOld(insert+values+`)`, id, phone) }
 				made := "(SELECT created_at FROM ctrlz.tenants WHERE id = '" + c.tenant.String() + "')"
-				invite(uuid.New(), c.given, "'"+c.tenant.String()+"', now(), NULL, "+made)
-				invite(uuid.New(), c.phone, "NULL, NULL, NULL, now()")
-				invite(uuid.New(), c.given, "NULL, NULL, now(), now()")
-				invite(uuid.New(), c.given, "NULL, NULL, NULL, "+made+" - interval '1 hour'")
-				invite(uuid.New(), c.given, "NULL, NULL, NULL, now()") // stays
+				// B lives on, so the newest database has every one of its invitations; A's purge leaves only the later one.
+				both := func(id uuid.UUID, phone, values string) {
+					invite(id, phone, values)
+					if c.tenant == b.tenant {
+						l.execLive(insert+values+`)`, id, phone)
+					}
+				}
+				both(uuid.New(), c.given, "'"+c.tenant.String()+"', now(), NULL, "+made)
+				both(uuid.New(), c.phone, "NULL, NULL, NULL, now()")
+				both(uuid.New(), c.given, "NULL, NULL, now(), now()")
+				both(uuid.New(), c.given, "NULL, NULL, NULL, "+made+" - interval '1 hour'")
+				stays := uuid.New()
+				invite(stays, c.given, "NULL, NULL, NULL, now()")
+				l.execLive(insert+"NULL, NULL, NULL, now())", stays, c.given)
 				invite(c.later, c.given, "NULL, NULL, NULL, now()")
 				l.execLive(`INSERT INTO ctrlz.invites (id, token_hash, phone_e164, expires_at, revoked_at)
  VALUES ($1, sha256(uuid_send($1)), $2, now() + interval '1 day', now())`, c.later, c.given)

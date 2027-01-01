@@ -197,6 +197,11 @@ func TestJudgeLabRefusesEachBreak(t *testing.T) {
 		{"the fault stayed after the rule was removed", []mutation{{fileHostFilter, "removed\t0\t420", "removed\t1\t420"}}, "phase removed the host_filter fault was 1"},
 		{"the fault rose too late", []mutation{{fileHostFilter, "rule\t1\t640", "rule\t1\t5000"}}, "\"5000\" seconds"},
 		{"the fault was there before the rule", []mutation{{fileHostFilter, "before\t0\t0", "before\t1\t0"}}, "phase before the host_filter fault was 1"},
+		{"a rule that must not count raised the fault", []mutation{{fileHostFilter, "harmless\t0", "harmless\t1"}}, "phase harmless the host_filter fault was 1"},
+		{"the rules that must not count were never tried on a new node", []mutation{{fileHostFilter, "harmless\t0\t420\n", ""}}, "phase harmless was not recorded"},
+		{"the journal did not name the chain of the rule", []mutation{{fileHostFilter, "found\t1", "found\t0"}}, "the journal line of the rule found: got 0, want 1"},
+		{"the detector of the node was not read", []mutation{{fileHostFilter, "node\tnew", "node\tunknown"}}, "which detector the node has was not read"},
+		{"no row says which detector the node has", []mutation{{fileHostFilter, "node\tnew\t0\n", ""}}, "the phase node was not recorded"},
 
 		// the Linux client, imports, rotation, unbound
 		{"the client script did not verify", []mutation{{fileLinuxDoT, "verify\tok", "verify\tfail"}}, "verify: fail"},

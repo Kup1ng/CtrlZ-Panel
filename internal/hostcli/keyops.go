@@ -13,6 +13,7 @@ import (
 	"github.com/Kup1ng/CtrlZ-Panel/internal/hostops"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/hostops/keyops"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/keyring"
+	"github.com/Kup1ng/CtrlZ-Panel/internal/opsrec"
 )
 
 // `ctrlz keys status`, `ctrlz keys declare-lost` and `ctrlz rekey` (p7-admin-ops 10.10.9): the key encryption keys of AUTH 8 on
@@ -49,14 +50,18 @@ func (e Env) keyHost(command string) keyops.Host {
 	}
 }
 
-// openUpgrade refuses a change of the keys while an upgrade is not finished: its rollback would start containers of the other
-// release over key files it did not see, and its own steps recreate the containers this command recreates.
+// openUpgrade refuses a change of the keys or of the root while an upgrade or a rollback is not finished: it would start containers of
+// the other release over key files it did not see, its own steps recreate the containers these commands recreate, and it verifies both
+// releases by the installed root. The way out it names is the one that the open run takes.
 func (e Env) openUpgrade() error {
 	st, err := hostops.UpgradeStateStore{Dir: e.backupDeps().Paths.Ops}.Read()
 	if err != nil {
 		return fmt.Errorf("whether an upgrade is open cannot be told: %w", err)
 	}
 	if st != nil && !st.Ended {
+		if st.Kind == string(opsrec.KindRollback) {
+			return errors.New("a rollback is open: finish it (`sudo ctrlz rollback`) or give it up (`sudo ctrlz upgrade --abandon`) first; nothing was changed")
+		}
 		return errors.New("an upgrade is open: finish it (`sudo ctrlz upgrade FILE`) or give it up (`sudo ctrlz upgrade --abandon`) first; nothing was changed")
 	}
 	return nil

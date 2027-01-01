@@ -69,7 +69,8 @@ const (
 	RehearsalAfter   = 32 * 24 * time.Hour
 	RehearsalDue     = 28 * 24 * time.Hour
 	OldVolumeWarn    = 48 * time.Hour
-	DiskFreeFloor    = 20 // percent
+	clockSlack       = 5 * time.Minute // a status time later than now by more than this was written by a wrong clock
+	DiskFreeFloor    = 20              // percent
 )
 
 // Facts are what the watch and the page know: the status row with the database's own time of its last write, the time of the newest
@@ -128,7 +129,12 @@ func Conditions(f Facts) []AlertKind {
 	}
 	if t := parse(s.OldestWaitingAt); !t.IsZero() && f.Now.Sub(t) > WALLateAfter {
 		out = append(out, AlertWALLate)
-	} else if w := parse(s.WindowTo); !w.IsZero() && f.Now.Sub(w) > WALLateAfter {
+	} else if w := parse(s.WindowTo); w.After(f.Now.Add(clockSlack)) {
+		// A window dated ahead (a base made while the clock ran ahead, and no other) says nothing about the WAL: the newest wal line does.
+		if at := parse(s.Newest["wal"].At); at.IsZero() || f.Now.Sub(at).Abs() > WALLateAfter {
+			out = append(out, AlertWALLate)
+		}
+	} else if !w.IsZero() && f.Now.Sub(w) > WALLateAfter {
 		out = append(out, AlertWALLate)
 	}
 	add(AlertBaseLate, late(KindBase, BaseLateAfter))
@@ -137,7 +143,9 @@ func Conditions(f Facts) []AlertKind {
 	if t := parse(s.RecipientsChangedAt); !t.IsZero() && f.Now.Sub(t) < RecipientsWindow {
 		out = append(out, AlertRecipientsChanged)
 	}
-	add(AlertVerifyFailed, (s.VerifyOK != nil && !*s.VerifyOK) || s.Conflicts > 0)
+	// A retention that held back is in the same alert: it is the nightly run's check of the copies that found something to look at,
+	// and the run's own log says which.
+	add(AlertVerifyFailed, (s.VerifyOK != nil && !*s.VerifyOK) || s.Conflicts > 0 || s.RetentionHeld)
 	add(AlertAuditChainBroken, (s.AuditOK != nil && !*s.AuditOK) || s.HeadUnsigned)
 	if s.AckedAt == "" {
 		out = append(out, AlertNoOffsite)

@@ -180,6 +180,11 @@ func TestRollbackPaysTheOwedRestoreFirst(t *testing.T) {
 	if a.State != revAccepted || b.State != revRejected {
 		t.Fatalf("after the rollback: good %s, bad %s", a.State, b.State)
 	}
+	// The update pages read this mark when the answer was never written (p6-ops 6.2 item 5). Mutations: Rollback asking for no mark; the mark
+	// dropped for an owed build.
+	if doc := docOf(*r.db.versions[cur]); !doc.Pair || len(doc.Swap) != 0 {
+		t.Fatalf("the owed restore that a rollback paid: %s", r.db.versions[cur].Inputs)
+	}
 }
 
 // scriptedResolver answers every name with no address, and panics on the first lookup when panicFirst is set.

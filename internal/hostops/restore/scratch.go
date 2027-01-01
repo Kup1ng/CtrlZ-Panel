@@ -81,7 +81,7 @@ func (c Config) RecoverScratch(ctx context.Context, p Plan, lines []catalog.Line
 		return err
 	}
 	var s State // the promotion is read and dropped: a scratch has no restore.json
-	return c.recover(ctx, p, lines, &s)
+	return c.recover(ctx, p, lines, &s, "run the same command again")
 }
 
 // ForScratch is this host with the data directory of the scratch. Everything else is shared, the facts and the pinned files included, which

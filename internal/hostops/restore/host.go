@@ -465,14 +465,51 @@ func (h *RealHost) Recover(ctx context.Context, rec Recovery, pump func(context.
 		}
 	}
 	at := h.now()
+	var last time.Time
+	if !rec.Immediate && !rec.Target.IsZero() {
+		last = h.lastCommit(ctx, rec.Target)
+	}
 	// Stopped, not killed: PostgreSQL ends its checkpoint, and the history file and the first segment of the new timeline are on disk.
 	stop()
 	pr, err := h.afterPromotion(rec, at)
 	if err != nil {
 		return Promotion{}, err
 	}
+	pr.LastCommit = last
 	h.promotion = pr
 	return pr, nil
+}
+
+// lastCommit is the time of the newest commit that the recovery to a time replayed, printed as it is learned. It is the check on step 1
+// that does not rest on the catalog's own times: a clock that was wrong while the WAL was written stops a recovery early and without an
+// error. The zero time means PostgreSQL did not say (or the release restored under is older than this verb), which stops nothing.
+func (h *RealHost) lastCommit(ctx context.Context, target time.Time) time.Time {
+	out, err := h.verb(ctx, "recover-last-commit")
+	n, perr := strconv.ParseInt(out, 10, 64)
+	if err != nil || perr != nil || n <= 0 {
+		return time.Time{}
+	}
+	last := time.Unix(n, 0).UTC()
+	h.say("the newest change that came back is of %s (the time asked: %s)", stamp(last), stamp(target))
+	if warn := ShortOfTarget(stamp(target), stamp(last)); warn != "" {
+		h.say("%s", warn)
+	}
+	return last
+}
+
+// shortOfTarget is how far before the time asked the newest change may be before the restore says so. A running server commits at least
+// every five minutes (its status row, 9.4), so a longer silence is either a server that was down then or changes that did not come back.
+const shortOfTarget = 15 * time.Minute
+
+// ShortOfTarget is the warning of a restore to the time `to` whose newest replayed change is of `last`, or "". Both are restore.json's.
+func ShortOfTarget(to, last string) string {
+	t, terr := time.Parse(catalog.TimeLayout, to)
+	l, lerr := time.Parse(catalog.TimeLayout, last)
+	if terr != nil || lerr != nil || t.Sub(l) <= shortOfTarget {
+		return ""
+	}
+	return fmt.Sprintf("WARNING: the newest change that came back is of %s, %d minutes before the time asked (%s). If the server was running between the two, changes are missing, which a clock that was wrong then can cause: compare the data before you delete the old data volume, or restore to the end of the WAL (leave out --to)",
+		last, int(t.Sub(l)/time.Minute), to)
 }
 
 func (h *RealHost) putFetchScript() error {
@@ -659,8 +696,9 @@ func (h *RealHost) Verify(ctx context.Context, base catalog.Line) error {
 }
 
 // ReplayFacts is step 8: the facts replay (9.7), the audit sequence, the audit-verify, and the heads of the restore line. With no pinned facts
-// (a new server) a restore to the end of the WAL is itself the newest state and replays nothing; a restore to a time needs the facts, and
-// without them it is refused rather than run with the restored state's own flags, damages and rotations left alone.
+// (a new server) a restore to the end of the WAL is itself the newest state and replays nothing, but what it holds open is ended
+// (facts.End); a restore to a time needs the facts, and without them it is refused rather than run with the restored state's own flags,
+// damages and rotations left alone.
 func (h *RealHost) ReplayFacts(ctx context.Context, st State) (Heads, error) {
 	var heads Heads
 	f := (*facts.Facts)(nil)
@@ -705,17 +743,17 @@ func (h *RealHost) ReplayFacts(ctx context.Context, st State) (Heads, error) {
 		}
 	} else {
 		// No replay: the head is whatever the restored chain ends with.
-		// A flag that holds the restore to the facts has nothing to hold it to here, and an operator who typed it believes it was applied (C1-r1-4).
-		if opts.ClosingOnly || opts.Undelete || opts.Stale {
-			h.say("no facts were taken (a new server, restoring to the end of the WAL): --closing-only, --undelete and --stale-facts have nothing to apply and changed nothing")
-		}
-		out, err := h.psql().RunScript(ctx, "SELECT 'head|' || id || '|' || encode(entry_hash, 'hex') FROM ctrlz.audit_log ORDER BY id DESC LIMIT 1;\n")
-		if err != nil {
+		// The archive may end before the server was lost, and it then holds sessions that were revoked and claims that were released since:
+		// they are ended here (T407-backup-C2). The rest of a flag has nothing to be held to, and an operator who typed it believes it was
+		// applied (C1-r1-4), so the run says what was not.
+		var err error
+		if rep, err = facts.End(ctx, h.psql(), opts); err != nil {
 			return heads, err
 		}
-		if rep, err = facts.ParseReport(out); err != nil {
-			return heads, err
+		for _, c := range rep.Counts {
+			h.say("no facts: %s %d", c.Rule, c.N)
 		}
+		h.sayUnreplayed(opts)
 	}
 	heads.HeadID = rep.HeadID
 	// A catalog head above the chain the replay left is a cut: the lines name it, so audit-verify may accept it (9.7 Audit). The sequence then
@@ -752,6 +790,26 @@ func (h *RealHost) ReplayFacts(ctx context.Context, st State) (Heads, error) {
 	}
 	heads.KeyLines = n
 	return heads, nil
+}
+
+// sayUnreplayed tells the operator of a restore with no facts what only a person can put back: the database is the archive's last state, and
+// whatever was ended or narrowed after that is open again.
+func (h *RealHost) sayUnreplayed(o facts.Options) {
+	h.say("no facts were taken (a new server, or a database that could not be asked, restoring to the end of the WAL): nothing is replayed. Every session and one-time code was ended.")
+	switch {
+	case o.ClosingOnly || o.Stale:
+		h.say("every active IP claim was released. The flags have nothing else to hold the restore to.")
+	case o.Undelete:
+		h.say("--undelete has nothing to apply and changed nothing.")
+	}
+	// Nodes first: a revoked one is active again with its certificate, and whoever holds its key is served every account's records.
+	h.say("What changed after the last archived WAL is not in this database. First revoke again every node you revoked since then: until " +
+		"you do, whoever holds its key can still connect to the hub.")
+	h.say("Every waiting change of a phone number was ended as cancelled. Ask again for one that is still wanted.")
+	h.say("Then repeat by hand what else ended or closed something since then: " +
+		"changed passwords, removed passkeys and TOTP changes, disabled admins and users, suspensions and holds, locked profiles, " +
+		"revoked invitations, API tokens and share links, removed addresses and DDNS hosts, deleted Endpoints and accounts, " +
+		"cleared logs, shorter retention and stricter log levels.")
 }
 
 // catalogConfigSeq is the highest config_log.seq any head line of the catalog names.
@@ -924,9 +982,11 @@ func baseStart(lines []catalog.Line, n int64) string {
 // applied_ts, unless another row of the same key is open or is reopened first (the unique index admits one open row a key), and each erased
 // tenant without keep_analytics whose masking is NULL or later than t gets a new `account` purge. Floors are not touched.
 //
-// An open row loses applied_ts too, whatever its time. applied_ts tells the janitor which DELETEs it has made (7.3), and a restored
-// ClickHouse set may not hold their effect: a retention purge stays open for months and a stored floor does not move, so the janitor
-// would find nothing to do and record as removed the rows that the set brought back. Deleting them once more costs a mutation a table.
+// Every row that is not done loses applied_ts too, whatever its time. On an open retention purge it tells the janitor which DELETEs it has
+// made, and a restored ClickHouse set may not hold their effect: the purge stays open for months and a stored floor does not move, so the
+// janitor would find nothing to do and record as removed the rows that the set brought back. On a masked Clear or account purge that stays
+// masked (an open row holds its key) it is the night that left nothing unrewritten (7.3), which says nothing about the restored set.
+// Removing once more costs a mutation a table, and waiting once more 31 days.
 func reopenPurgesSQL(t time.Time) string {
 	ts := "'" + t.UTC().Format("2006-01-02 15:04:05+00") + "'::timestamptz"
 	return `BEGIN;
@@ -935,7 +995,7 @@ UPDATE ctrlz.analytics_purges p SET masked_at = NULL, done_at = NULL, applied_ts
    AND NOT EXISTS (SELECT 1 FROM ctrlz.analytics_purges q
                     WHERE q.tenant_id = p.tenant_id AND q.endpoint_id IS NOT DISTINCT FROM p.endpoint_id AND q.scope = p.scope AND q.reason = p.reason AND q.id <> p.id
                       AND (q.masked_at IS NULL OR (q.id < p.id AND q.masked_at IS NOT NULL AND (q.done_at IS NULL OR q.masked_at > ` + ts + ` OR q.done_at > ` + ts + `))));
-UPDATE ctrlz.analytics_purges SET applied_ts = NULL WHERE masked_at IS NULL AND applied_ts IS NOT NULL;
+UPDATE ctrlz.analytics_purges SET applied_ts = NULL WHERE done_at IS NULL AND applied_ts IS NOT NULL;
 INSERT INTO ctrlz.analytics_purges (tenant_id, endpoint_id, scope, before_ts, reason)
   SELECT e.tenant_id, NULL, 'all', now(), 'account' FROM ctrlz.account_erasures e
    WHERE e.undone_at IS NULL AND NOT e.keep_analytics AND (e.analytics_masked_at IS NULL OR e.analytics_masked_at > ` + ts + `)

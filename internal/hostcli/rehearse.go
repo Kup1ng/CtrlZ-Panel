@@ -200,7 +200,7 @@ func runRestoreRehearse(ctx context.Context, e Env, d RestoreDeps, args []string
 			return err == nil
 		}
 		if target.IsZero() {
-			if target, err = randomSecond(lines, exists); err != nil {
+			if target, err = randomSecond(lines, exists, e.Now()); err != nil {
 				fmt.Fprintf(e.Stderr, "ctrlz-host restore rehearse: %v\n", err)
 				return ExitFailed
 			}
@@ -426,13 +426,13 @@ func ownClickHouseCheck(start, stop func(context.Context) error, check func(cont
 	}
 }
 
-// randomSecond picks a second of the newest recovery window that a base can start (9.10: without --to a random second of the window).
-func randomSecond(lines []catalog.Line, exists func(catalog.Line) bool) (time.Time, error) {
-	ws := backup.Windows(lines, exists)
-	if len(ws) == 0 {
+// randomSecond picks a second of the newest recovery window at now (backup.NewestWindow; 9.10: without --to a random second of the
+// window). A window holds only seconds that step 1 accepts, so the pick never falls into a hole of the WAL.
+func randomSecond(lines []catalog.Line, exists func(catalog.Line) bool, now time.Time) (time.Time, error) {
+	w, ok := backup.NewestWindow(backup.Windows(lines, exists), now)
+	if !ok {
 		return time.Time{}, errors.New("the catalog has no recovery window")
 	}
-	w := ws[len(ws)-1]
 	span := int64(w.To.Sub(w.From) / time.Second)
 	if span <= 0 {
 		return w.To, nil

@@ -173,7 +173,8 @@ sudo sh server.sh panel install --restore \
   --hub-host hub.example.com \
   --panel-host panel.example.com \
   --admin-host admin.example.com \
+  --ntp ntp1.example.com,ntp2.example.com \
   panel-<version>.ctrlz
 ```
 
-همان نام‌هایی را بدهید که سرور قدیمی داشت. بازیابی آن‌ها را برنمی‌گرداند. بدون `--panel-host` و `--admin-host` سرور بازیابی‌شده فقط به `panel.localhost` و `admin.localhost` جواب می‌دهد، و بدون `--hub-host` نودها گواهی هاب را نمی‌پذیرند.
+همان نام‌هایی را بدهید که سرور قدیمی داشت. بازیابی آن‌ها را برنمی‌گرداند. بدون `--panel-host` و `--admin-host` سرور بازیابی‌شده فقط به `panel.localhost` و `admin.localhost` جواب می‌دهد، و بدون `--hub-host` نودها گواهی هاب را نمی‌پذیرند. منبع‌های زمان سرور قدیمی را هم با `--ntp` بدهید، چون بازیابی آن‌ها را هم برنمی‌گرداند. پنل بدون منبع زمان، ساعت خودش را به نودها می‌دهد، و اگر آن ساعت جلو یا عقب برود، کدهای ورود ادمین رد می‌شوند و نودها هم دنبال همان ساعت می‌روند.

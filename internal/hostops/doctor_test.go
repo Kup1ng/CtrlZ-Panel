@@ -72,10 +72,15 @@ func newDoctorRig(t *testing.T) *doctorRig {
 		}
 		r.owners[path] = [2]int{uid, gid}
 	}
-	for _, d := range []string{filepath.Join(p.Opt, "current", "deploy"), filepath.Join(p.Opt, "current", "deploy", "caddy")} {
+	for _, d := range []string{p.Opt, filepath.Join(p.Opt, "current"), filepath.Join(p.Opt, "current", "deploy"), filepath.Join(p.Opt, "current", "deploy", "caddy")} {
 		mk(d, 0o755, 0, 0, true)
 	}
 	mk(filepath.Join(p.Opt, "current", "deploy", "caddy", "Caddyfile"), 0o644, 0, 0, false)
+	for _, d := range []string{filepath.Dir(p.Opt), filepath.Join(p.Opt, "current", "scripts"), filepath.Join(p.Opt, "current", "host")} {
+		mk(d, 0o755, 0, 0, true)
+	}
+	mk(filepath.Join(p.Opt, "current", "scripts", "host-compose.sh"), 0o644, 0, 0, false)
+	mk(filepath.Join(p.Opt, "current", "host", "ctrlz"), 0o644, 0, 0, false)
 	for _, s := range dirSpecs(p) {
 		mk(s.path, s.mode, s.uid, s.uid, true)
 	}
@@ -131,6 +136,29 @@ func TestDoctorFailsEachRowItsOwnWay(t *testing.T) {
 		}},
 		{"a config file owned by the service", "config files", func(r *doctorRig) {
 			r.owners[filepath.Join(r.env.Paths.Opt, "current", "deploy", "caddy", "Caddyfile")] = [2]int{serviceUID, 0}
+		}},
+		{"the release directory writable by the group", "config files", func(r *doctorRig) { _ = os.Chmod(filepath.Join(r.env.Paths.Opt, "current"), 0o775) }},
+		{"the install directory owned by another user", "config files", func(r *doctorRig) { r.owners[r.env.Paths.Opt] = [2]int{1000, 1000} }},
+		{"the directory above the install writable by the group", "config files", func(r *doctorRig) { _ = os.Chmod(filepath.Dir(r.env.Paths.Opt), 0o775) }},
+		{"the scripts directory open", "config files", func(r *doctorRig) { _ = os.Chmod(filepath.Join(r.env.Paths.Opt, "current", "scripts"), 0o777) }},
+		{"a script owned by another user", "config files", func(r *doctorRig) {
+			r.owners[filepath.Join(r.env.Paths.Opt, "current", "scripts", "host-compose.sh")] = [2]int{1000, 1000}
+		}},
+		{"the host tool of the release writable by anyone", "config files", func(r *doctorRig) {
+			_ = os.Chmod(filepath.Join(r.env.Paths.Opt, "current", "host", "ctrlz"), 0o666)
+		}},
+		// Only the link is another user's: what it leads to is right, so nothing but the look at the link itself finds this.
+		{"the install directory a link of another user", "config files", func(r *doctorRig) {
+			opt := r.env.Paths.Opt
+			_ = os.Rename(opt, opt+"-disk")
+			_ = os.Symlink(opt+"-disk", opt)
+			own := r.env.Owner
+			r.env.Owner = func(path string, fi os.FileInfo) (int, int, bool) {
+				if path == opt && fi.Mode()&os.ModeSymlink != 0 {
+					return 1000, 1000, true
+				}
+				return own(path, fi)
+			}
 		}},
 		{"a secret that anyone writes", "secrets", func(r *doctorRig) { _ = os.Chmod(filepath.Join(r.env.Paths.Secrets, "pg_password"), 0o666) }},
 		{"the secrets directory open", "secrets", func(r *doctorRig) { _ = os.Chmod(r.env.Paths.Secrets, 0o755) }},

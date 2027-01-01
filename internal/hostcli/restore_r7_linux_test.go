@@ -29,7 +29,7 @@ func TestAnchorStopsTenantAndRehearseAtTheAnchor(t *testing.T) {
 	e.Now = func() time.Time { return r7Now }
 	c := newR7Chain(t, e.Backup.Paths.Repo)
 	c.head()
-	to := c.walAt.Add(-30 * time.Second).Format(catalog.TimeLayout)
+	to := c.baseEnd()
 
 	var gotLines int
 	var gotNewest time.Time

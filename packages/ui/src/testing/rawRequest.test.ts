@@ -3,7 +3,7 @@ import type {AddressInfo} from "node:net";
 
 import {afterEach, describe, expect, it} from "vitest";
 
-import {rawGet} from "./rawRequest.ts";
+import {rawGet, rawHead} from "./rawRequest.ts";
 
 let server: Server | undefined;
 afterEach(() => new Promise<void>((done) => (server ? server.close(() => done()) : done())));
@@ -18,6 +18,29 @@ async function listen(onRequest: (url: string) => void): Promise<string> {
   await new Promise<void>((resolve) => server!.listen(0, "127.0.0.1", resolve));
   return `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
 }
+
+describe("rawHead", () => {
+  // The edge's 431 of a 20 KB header: its body can be cut, because Node closes its socket while the request still arrives.
+  it("gives the status and the header lines of an answer whose body is cut, which rawGet rejects", async () => {
+    server = createServer((_req, res) => {
+      res.writeHead(431, {"x-frame-options": "DENY", "content-length": "100"});
+      res.write("part");
+      setImmediate(() => res.destroy());
+    });
+    await new Promise<void>((resolve) => server!.listen(0, "127.0.0.1", resolve));
+    const origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+    await expect(rawGet(origin, "/x")).rejects.toThrow();
+    const r = await rawHead(origin, "/x");
+    expect(r.status).toBe(431);
+    expect(r.headersArray()).toContainEqual({name: "x-frame-options", value: "DENY"});
+  });
+  it("rejects when no answer comes at all", async () => {
+    server = createServer((req) => req.socket.destroy());
+    await new Promise<void>((resolve) => server!.listen(0, "127.0.0.1", resolve));
+    const origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+    await expect(rawHead(origin, "/x")).rejects.toThrow();
+  });
+});
 
 describe("rawGet (gate-r3-3)", () => {
   it("sends a backslash as a backslash, which a URL object turns into a slash", async () => {

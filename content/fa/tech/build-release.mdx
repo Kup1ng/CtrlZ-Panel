@@ -224,6 +224,8 @@ pnpm licenses list -r --prod
 
 فایلی از نوع `os_debs` بسته‌های اوبونتوی سرور پنل و نودها را به‌روز می‌کند. سرور برای گرفتن آن به اینترنت نیاز ندارد. جزو فایل پنل نیست. وقتی می‌خواهید اصلاح‌های امنیتی اوبونتو را به سرورهایتان برسانید یکی بسازید: همان روز گام جمع‌آوری [بسته‌های اوبونتو](#packages) را دوباره اجرا کنید.
 
+Unbound جزو این مجموعه نیست: `pack` مجموعه‌ای را که `unbound`، `libunbound8` یا `dns-root-data` دارد رد می‌کند. Unbound با بستهٔ نود هر نسخه جابه‌جا می‌شود، یا در فاصلهٔ دو نسخه با [بستهٔ Unbound](#unbound).
+
 پوشهٔ این مجموعه `apply-debs.sh` از کد منبع نود، `packages.txt` و بسته‌ها را در `debs` دارد. چیز دیگری ندارد: `held.txt` را کپی نکنید، چون سرور مجموعه‌ای را که فایل دیگری داشته باشد رد می‌کند. `os-debs-set` و `os_debs` نباید از پیش وجود داشته باشند، وگرنه بستهٔ قدیمی در مجموعه می‌ماند. در پوشهٔ پنل، که `<node>` پوشهٔ نود است:
 
 ```
@@ -263,3 +265,41 @@ sudo ctrlz bundle import os_debs-<version>.ctrlz
 ```
 sudo ctrlz-node upgrade os <version>
 ```
+
+## بستهٔ Unbound \{#unbound\}
+
+هر نسخه Unbound را با بستهٔ نود خودش جابه‌جا می‌کند. اصلاح Unbound در فاصلهٔ دو نسخه در یک بستهٔ `unbound` می‌رود که `unbound`، `libunbound8` و `dns-root-data` را دارد. گام گردآوری در [بسته‌های اوبونتو](#packages) را همان روز دوباره اجرا کنید: آن‌ها را در `gather/unbound-debs` می‌گذارد. در پوشهٔ پنل، که `<node>` پوشهٔ نود است:
+
+<Steps>
+
+1. بسته را بسازید. `unbound-set` و `unbound` نباید از پیش باشند.
+
+   ```
+   mkdir -p unbound-set/debs
+   cp <node>/packaging/install/apply-debs.sh unbound-set/
+   cp gather/unbound-debs/packages.txt unbound-set/
+   cp gather/unbound-debs/*.deb unbound-set/debs/
+   ./ctrlz-release build dir --kind unbound --from unbound-set --out unbound
+   ```
+
+   `unbound.manifest.unsigned.json` را روی ماشین آفلاین با دو کلید ریشه امضا کنید، همان‌طور که [امضای نسخه](/docs/tech/root-ceremony#sign-release) می‌گوید. نتیجه را در `unbound/manifest.json` بگذارید و پوشه را بسته‌بندی کنید. فایل را در `bundles` نگذارید.
+
+   ```
+   ./ctrlz-release pack --dir unbound --root root.json --out unbound-<version>.ctrlz
+   ```
+
+2. فایل را به پنل بدهید. سپس صفحهٔ یک نود را در برنامهٔ ادمین باز کنید و زبانهٔ «نسخه‌ها» آن را. روی کارت «Unbound»، دکمهٔ «از `<node>` بخواه بگیرد» را بزنید.
+
+   ```
+   sudo ctrlz bundle import unbound-<version>.ctrlz
+   ```
+
+3. وقتی نود فایل را گرفت، روی نود اجرا کنید:
+
+   ```
+   sudo ctrlz-node upgrade unbound <version>
+   ```
+
+</Steps>
+
+هر بار یک نود از جفت، اول نود پشتیبان: نود اعلام‌شدهٔ یک جفت بدون `--serving` فرمان را رد می‌کند. اگر Unbound تازه اجرا نشود یا نام‌ها را پیدا نکند، فرمان نسخهٔ قبلی را برمی‌گرداند.

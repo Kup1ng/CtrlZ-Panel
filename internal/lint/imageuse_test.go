@@ -463,7 +463,7 @@ func anyUnder(others map[string]string, prefix string) bool {
 // which dockerLineProblems judges on every docker command. An allow list, so a subcommand this lint has not
 // heard of fails.
 var composeSubcommands = map[string]bool{
-	"up": true, "down": true, "run": true, "exec": true, "ps": true, "logs": true, "config": true, "stop": true,
+	"up": true, "down": true, "run": true, "exec": true, "ps": true, "logs": true, "config": true, "stop": true, "pause": true,
 	"start": true, "restart": true, "rm": true, "kill": true, "cp": true, "port": true, "top": true, "images": true,
 	"version": true, "create": true,
 }

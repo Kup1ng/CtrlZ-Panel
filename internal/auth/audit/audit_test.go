@@ -112,7 +112,7 @@ func adminEvents() []audit.AdminEvent {
 		audit.UserPhoneSettled{Tenant: id, Choice: audit.PhoneKept},
 		audit.ReleaseUpgraded{From: "26.11.0", To: "26.12.0"}, audit.ReleaseRolledBack{From: "26.12.0", To: "26.11.0", Automatic: true}, audit.OSUpgraded{RebootRequired: true},
 		audit.NodeTarget{Node: id, Version: 22}, audit.NodeTarget{Node: id, Cleared: true},
-		audit.UserPhoneChangeRequest{Tenant: id, UserID: id, ChangeID: id, NewMasked: audit.MaskPhone("+989351112233"), Reason: audit.ReasonSupport},
+		audit.UserPhoneChangeRequest{Tenant: id, UserID: id, ChangeID: id, Reason: audit.ReasonSupport},
 		audit.UserPhoneChangeCancel{Tenant: id, UserID: id, ChangeID: id, Reason: audit.ReasonSupport},
 	}
 }
@@ -663,6 +663,35 @@ func TestParseStepUpFor(t *testing.T) {
 	for _, bad := range []string{"deleteEverything", "ChangePassword", " changePassword", "changePassword\n"} {
 		if _, ok := audit.ParseStepUpFor(bad); ok {
 			t.Errorf("%q is a member", bad)
+		}
+	}
+}
+
+// The admin chain is never erased, so no event of it may hold anything of a person that an erasure removes: a phone number, masked or
+// not, goes only to tenant_audit_log, which goes with the tenant (p7-admin-ops 5.5, T407-admin-S3).
+//
+// It fails when any registered admin event carries a masked number, at any depth.
+func TestNoAdminEventHoldsAPhoneNumber(t *testing.T) {
+	masked := reflect.TypeOf(audit.Masked{})
+	var holds func(reflect.Type) bool
+	holds = func(typ reflect.Type) bool {
+		switch {
+		case typ == masked:
+			return true
+		case typ.Kind() == reflect.Pointer, typ.Kind() == reflect.Slice, typ.Kind() == reflect.Array:
+			return holds(typ.Elem())
+		case typ.Kind() == reflect.Struct:
+			for i := range typ.NumField() {
+				if holds(typ.Field(i).Type) {
+					return true
+				}
+			}
+		}
+		return false
+	}
+	for _, e := range audit.AdminEvents() {
+		if holds(reflect.TypeOf(e)) {
+			t.Errorf("%T writes a part of a phone number into the permanent chain", e)
 		}
 	}
 }

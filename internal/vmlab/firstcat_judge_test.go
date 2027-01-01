@@ -1248,14 +1248,19 @@ func (j *fcJudge) buildFails() {
 
 // numbers: step 13. Each figure is written, so that it can replace the expected one of section 5, and stays inside its limit.
 // What is open at the end of the run is only what its acts explain: no offsite backup in the lab, the zones' root certificate,
-// the filters with no data, and the compiler's warning that a catalogue was missing. A failover alert or another alert of the
-// catalogue would be a fault that no case looked at.
+// the filters with no data, the compiler's warning that a catalogue was missing, and the note that a catalogue was put back: the
+// last release of the run is the restore of build-fails, and that alert stays until a release of another trigger (p6 6.6), so
+// it must be there. A failover alert or another alert of the catalogue would be a fault that no case looked at.
 func (j *fcJudge) numbers() {
 	f := j.facts["numbers"]
 	f.want("alerts_exit", "0")
 	open := j.lines("numbers", "alerts.txt")
-	explained := []string{"backup_no_offsite", "catalog_filter_unavailable", "compiler", "zone_ca_reissued"}
-	for _, k := range fcAlerts(open) {
+	explained := []string{"backup_no_offsite", "catalog_filter_unavailable", "catalog_restored", "compiler", "zone_ca_reissued"}
+	kinds := fcAlerts(open)
+	if !slices.Contains(kinds, "catalog_restored") {
+		f.add("the run ends with a restore, and the alert catalog_restored is not open")
+	}
+	for _, k := range kinds {
 		if !slices.Contains(explained, k) {
 			f.add("the alert %s is open at the end of the run, and no act of the run explains it", k)
 		}

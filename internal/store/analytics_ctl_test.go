@@ -475,6 +475,134 @@ func TestStalePurgesAreTheOnesThatHaveNotCaughtUp(t *testing.T) {
 	}
 }
 
+// applied_ts of a masked Clear or account purge is the night its 31 days count from (7.3). The clean night writes it in one statement over
+// every tenant's rows: once, never on a retention purge (the column is the time of its last pass there), an open row, a done one or one
+// masked after the night read the parts. Rows already settled, more of one tenant than a batch or a read holds, do not keep another
+// tenant's new purge from being recorded or, 31 days on, from being listed as due (RESTOREFIX-S3-2).
+// Mutations it catches: the statement without the reason, without masked_at <= maskedBy, without done_at or without "applied_ts IS NULL"
+// (a later night moves the first); the rows taken from a capped read of the masked ones; the due read returning rows that are not due,
+// so that the settled ones of tenant A fill it.
+func TestACleanNightSettlesEveryUnsettledPurgeOnce(t *testing.T) {
+	f := newFixture(t)
+	worker := f.db.Store(f.ctx, t, store.RoleWorker)
+	super := f.superConn(t)
+	if _, err := super.Exec(f.ctx, `DELETE FROM ctrlz.analytics_purges`); err != nil {
+		t.Fatal(err)
+	}
+	first := time.Date(2026, 12, 4, 23, 0, 0, 0, time.UTC)
+	before, after := first.Add(-time.Hour), first.Add(time.Hour)
+	add := func(tenant uuid.UUID, reason string, masked, done, applied any) uuid.UUID {
+		id := uuid.New()
+		if _, err := super.Exec(f.ctx, `INSERT INTO ctrlz.analytics_purges (tenant_id, id, endpoint_id, scope, before_ts, reason, masked_at, done_at, applied_ts)
+			VALUES ($1, $2, $3, 'all', now(), $4, $5, $6, $7)`, tenant, id, uuid.New(), reason, masked, done, applied); err != nil {
+			t.Fatal(err)
+		}
+		return id
+	}
+	applied := func(id uuid.UUID) *time.Time {
+		var at *time.Time
+		if err := super.QueryRow(f.ctx, `SELECT applied_ts FROM ctrlz.analytics_purges WHERE id = $1`, id).Scan(&at); err != nil {
+			t.Fatal(err)
+		}
+		return at
+	}
+	// Tenant A's rows that were settled a week ago: more than the batch and the read below.
+	old := first.AddDate(0, 0, -7)
+	var settled []uuid.UUID
+	for range 5 {
+		settled = append(settled, add(f.A.Tenant, store.PurgeReasonClear, old, nil, old))
+	}
+	clearA := add(f.A.Tenant, store.PurgeReasonClear, before, nil, nil)
+	clearA2 := add(f.A.Tenant, store.PurgeReasonClear, before, nil, nil)
+	accountB := add(f.B.Tenant, store.PurgeReasonAccount, before, nil, nil)
+	refused := map[string]uuid.UUID{
+		"a retention purge":                add(f.A.Tenant, store.PurgeReasonRetention, before, nil, nil),
+		"an open purge":                    add(f.A.Tenant, store.PurgeReasonClear, nil, nil, nil),
+		"a done purge":                     add(f.B.Tenant, store.PurgeReasonClear, before, before, nil),
+		"a purge masked after the reading": add(f.B.Tenant, store.PurgeReasonClear, after, nil, nil),
+	}
+	settle := func(at time.Time) (total int) {
+		t.Helper()
+		f.global(t, worker, func(g store.GlobalTx) {
+			for {
+				n, err := g.PurgesSettle(first, at, 2)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if n > 2 {
+					t.Fatalf("a batch of 2 wrote %d rows", n)
+				}
+				total += n
+				if n < 2 {
+					return
+				}
+			}
+		})
+		return total
+	}
+	if n := settle(first); n != 3 {
+		t.Errorf("%d purges recorded, want 3", n)
+	}
+	if n := settle(first.Add(24 * time.Hour)); n != 0 {
+		t.Errorf("a later night recorded %d again", n)
+	}
+	for _, id := range []uuid.UUID{clearA, clearA2, accountB} {
+		if at := applied(id); at == nil || !at.Equal(first) {
+			t.Errorf("purge %v is stamped %v, want the first night %v", id, at, first)
+		}
+	}
+	for name, id := range refused {
+		if at := applied(id); at != nil {
+			t.Errorf("%s was stamped %v", name, at)
+		}
+	}
+	for _, id := range settled {
+		if at := applied(id); at == nil || !at.Equal(old) {
+			t.Errorf("a settled purge moved to %v", at)
+		}
+	}
+	// 31 days after this night, and no earlier, the three are due; a read smaller than tenant A's rows still reaches them in turn.
+	f.global(t, worker, func(g store.GlobalTx) {
+		rows, err := g.PurgesDue(first.Add(-time.Second), 100)
+		if err != nil {
+			t.Fatal(err)
+		}
+		// Due a second before this night: tenant A's older ones, and the retention purge, whose 31 days count from masked_at, an hour
+		// before, and not from applied_ts (qPurgesDue). Asked by id, so a row that is not due cannot stand in for one that is.
+		older := map[uuid.UUID]bool{refused["a retention purge"]: true}
+		for _, id := range settled {
+			older[id] = true
+		}
+		for _, r := range rows {
+			if !older[r.ID] {
+				t.Errorf("purge %v is due before its 31 days", r.ID)
+			}
+			delete(older, r.ID)
+		}
+		if len(older) != 0 {
+			t.Errorf("due before the night's own, and not listed: %v", older)
+		}
+		rows, err = g.PurgesDue(first, 100)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := map[uuid.UUID]time.Time{}
+		for _, r := range rows {
+			got[r.ID] = r.AppliedTS
+		}
+		for _, id := range []uuid.UUID{clearA, clearA2, accountB} {
+			if !got[id].Equal(first) {
+				t.Errorf("the due read gives applied_ts %v for %v, want %v", got[id], id, first)
+			}
+		}
+		for name, id := range refused {
+			if _, ok := got[id]; ok && name != "a retention purge" {
+				t.Errorf("%s is listed as due", name)
+			}
+		}
+	})
+}
+
 // Done purges go in bounded batches, of both tenants (the table is the worker's own).
 func TestDonePurgesAreDeletedInBatches(t *testing.T) {
 	f := newFixture(t)

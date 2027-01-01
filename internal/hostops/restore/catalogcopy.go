@@ -256,6 +256,41 @@ func RestoresNotIn(repo string, verified []catalog.Line) (int, error) {
 	return len(missing), nil
 }
 
+// SegmentsBeyond counts the WAL segments that the catalog of repo names past the newest one of their timeline among read: what a recovery
+// from read leaves out of that repository. Like RestoresNotIn it does not verify repo, since the number is only told.
+func SegmentsBeyond(repo string, read []catalog.Line) (int, error) {
+	files, err := catalog.ReadFiles(repo)
+	if errors.Is(err, os.ErrNotExist) {
+		return 0, nil
+	}
+	if err != nil {
+		return 0, err
+	}
+	var held []catalog.Line
+	for _, f := range files {
+		for _, row := range bytes.Split(f, []byte("\n")) {
+			if l, perr := catalog.ParseLine(row); perr == nil {
+				held = append(held, l)
+			}
+		}
+	}
+	always := func(catalog.Line) bool { return true }
+	reached, n := indexWAL(read, always), 0
+	for tl, t := range indexWAL(held, always) {
+		have := reached[tl]
+		if have == nil {
+			continue
+		}
+		end := have.idx[len(have.idx)-1]
+		for _, at := range t.idx {
+			if at > end {
+				n++
+			}
+		}
+	}
+	return n, nil
+}
+
 // HoldsOwnCatalog says whether repo already has catalog files that are not a half-made copy: the chain of this server, which the catalog writer of step 10
 // extends and which a run with --repo never verified (C1R-SEC-r1-3). A directory that is missing or has no catalog file is empty, and the copy of step 4 seeds it.
 func HoldsOwnCatalog(repo string) (bool, error) {

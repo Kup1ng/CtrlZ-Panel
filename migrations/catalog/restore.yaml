@@ -391,7 +391,7 @@ tables:
       suffix: rebuilt
       since: rebuilt
   profile_download_tokens:
-    why: "the parameters and use counts of a profile download link"
+    why: "the parameters of a profile download link; a link whose uses are spent is not live in the facts"
     columns:
       tenant_id: fact:profile_download_tokens
       id: fact:profile_download_tokens
@@ -400,7 +400,7 @@ tables:
       token_hash: ended:links_not_live
       expires_at: ended:links_not_live
       max_uses: ended:links_not_live
-      uses: ended:links_not_live
+      uses: fact:profile_download_tokens
       created_at: point
       params: point
       via_share_id: ended:links_not_live
@@ -582,7 +582,7 @@ tables:
       step_up_target: ended:sessions_ended
       step_up_until: ended:sessions_ended
   setup_share_tokens:
-    why: "the client name and use counts of a share link"
+    why: "the client name of a share link; a link whose uses are spent is not live in the facts"
     columns:
       tenant_id: fact:setup_share_tokens
       id: fact:setup_share_tokens
@@ -591,7 +591,7 @@ tables:
       token_hash: ended:links_not_live
       expires_at: ended:links_not_live
       max_uses: ended:links_not_live
-      uses: ended:links_not_live
+      uses: fact:setup_share_tokens
       revoked_at: ended:links_not_live
       created_at: point
   tenant_assets:

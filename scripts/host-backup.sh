@@ -28,6 +28,8 @@
 #                             gives PostgreSQL 128 MiB of shared_buffers; its page cache is reclaimed at the limit and not a reason to be killed.
 #   recover-state             print `running`, or `exited CODE`, or `none`
 #   recover-promoted          print `t` once the recovered server accepts writes (pg_is_in_recovery() is false), else `f`
+#   recover-last-commit       print the time of the newest commit that the recovery replayed, in seconds since 1970, or 0; asked of
+#                             the promoted server before it is stopped, which is the only time PostgreSQL still knows it
 #   recover-stop              stop and remove the recovery container
 #   pg-image                  print the image of the compose service postgres, which recover-start runs
 #   scratch-start IMAGE DATA [NAME]  the recovered data directory of a tenant restore (9.9) as a plain server: no network, no key, no feed; waits until it accepts
@@ -36,7 +38,7 @@
 #   scratch-dump FILE [NAME]  pg_dump of the schema tenant_extract of the scratch database into FILE (mode 0600, below /var/lib/ctrlz-ops)
 #   scratch-stop [NAME]       stop and remove the scratch container
 #                             NAME is ctrlz-scratch (the default: the scratch of `restore tenant`) or ctrlz-rehearsal (the database of `restore rehearse`, 9.10)
-#   svc-stop                  compose stop of every running service but postgres (9.6 step 2)
+#   svc-stop                  compose stop of every service but postgres, whatever its state, and proof that none is left (9.6 step 2)
 #   pg-stop, pg-up            stop postgres with time to shut down; start it and wait until it is healthy (9.6 steps 3 and 7)
 #   set-passwords             ALTER ROLE of each login role from its secret file, inside the container (9.6 step 7); a password goes through
 #                             psql's backtick, never an argument
@@ -138,6 +140,9 @@ case "$verb" in
   recover-promoted)
     docker exec ctrlz-restore psql -U postgres -d postgres --no-psqlrc -X -At -c 'SELECT NOT pg_is_in_recovery()' 2>/dev/null || echo f
     ;;
+  recover-last-commit)
+    docker exec ctrlz-restore psql -U postgres -d postgres --no-psqlrc -X -At -c 'SELECT coalesce(floor(extract(epoch FROM pg_last_xact_replay_timestamp())), 0)::bigint'
+    ;;
   recover-stop)
     docker rm -f ctrlz-restore >/dev/null 2>&1 || true
     ;;
@@ -187,8 +192,16 @@ case "$verb" in
     compose config --images postgres | head -n 1
     ;;
   svc-stop)
-    run=$(compose ps --services --status running | grep -vx postgres || true)
-    [ -z "$run" ] || { set -f; become_compose stop $run; }
+    # Every service the files declare, not those that `ps --status running` lists: a service that is restarting or paused at that
+    # moment is not listed there, `restart: unless-stopped` brings it back, and it would use the database before the replay.
+    set -f
+    all=$(compose config --services) || exit
+    stop=$(printf '%s\n' "$all" | grep -vx postgres || true)
+    [ -z "$stop" ] || compose stop $stop
+    # The proof, asked of the containers and not of the list above: the step fails while one is left, and nothing has moved yet.
+    up=$(compose ps --services --status running --status restarting --status paused) || exit
+    left=$(printf '%s\n' "$up" | grep -vx postgres || true)
+    [ -z "$left" ] || { echo "host-backup: svc-stop: these services still run, restart or are paused:" $left >&2; exit 1; }
     ;;
   pg-stop)
     become_compose stop -t 120 postgres

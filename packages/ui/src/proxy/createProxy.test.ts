@@ -176,6 +176,18 @@ describe("COOP, CORP and Permissions-Policy", () => {
   });
 });
 
+describe("the media type of an answer", () => {
+  // Without it the edge guesses one, or sends none, by whether the body came before it sent the headers.
+  it("is on every redirect of the proxy, and no page gets one from it", () => {
+    for (const [proxy, path] of [[panel, "/"], [panel, "/fa/profiles"], [admin, "/"], [admin, "/fa/users"]] as const) {
+      const r = proxy(req(path));
+      expect(r.headers.get("location"), path).not.toBeNull();
+      expect(r.headers.get("content-type"), path).toBe("text/plain; charset=utf-8");
+    }
+    expect(panel(req("/fa/login")).headers.get("content-type")).toBeNull();
+  });
+});
+
 describe("session gate", () => {
   it("sends a visitor without cookies to login, with a next value", () => {
     const r = panel(req("/fa/profiles/abc?tab=1"));

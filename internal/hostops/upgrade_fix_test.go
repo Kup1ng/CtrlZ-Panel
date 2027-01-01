@@ -81,7 +81,9 @@ func TestAutomaticRollbackAfterAStackFailureSkipsTheFailedMigrate(t *testing.T) 
 }
 
 // A failure after the migrate verb ended with 0 keeps the leading migrate (the schema is the new one, and CheckReach judges it), and with
-// Postgres down at that point the way back cannot be judged: the floor may have moved. Mutation: never recording Migrated loses the lead.
+// Postgres down at that point the way back cannot be judged yet: the floor may have moved, so the link stays and the run stays open
+// (T407-upgrade-C1). Once the database answers, `ctrlz rollback` goes back. Mutations: never recording Migrated loses the lead; ending
+// the run on the unreadable floor leaves the rollback refused (no open run, and the upgrade recorded as failed for good).
 func TestAutomaticRollbackAfterTheMigrateKeepsItsLeadingMigrate(t *testing.T) {
 	k := newUpKit(t)
 	k.failScript = map[string]error{"apps@26.12.0": errors.New("verb failed")}
@@ -97,8 +99,15 @@ func TestAutomaticRollbackAfterTheMigrateKeepsItsLeadingMigrate(t *testing.T) {
 	k2 := newUpKit(t)
 	k2.failScript = map[string]error{"apps@26.12.0": errors.New("verb failed")}
 	k2.psqlErr = errors.New("psql: connection refused")
-	if code := k2.upgrade(UpgradeConfig{}); code != UpgradeFailed || !strings.Contains(k2.out.String(), "could not be judged") {
+	if code := k2.upgrade(UpgradeConfig{}); code != UpgradeFailed || !strings.Contains(k2.out.String(), "the run stays open") {
 		t.Fatalf("exit %d\n%s", code, k2.out)
+	}
+	if st := k2.state0(); st.Ended || st.failedStep() == "" || st.RollingBack != "" || k2.link() != "26.12.0" {
+		t.Fatalf("the run of an unreadable floor: %+v, link %s", st, k2.link())
+	}
+	k2.psqlErr, k2.failScript = nil, nil
+	if code := Rollback(context.Background(), RollbackConfig{}, k2.env); code != UpgradeOK || k2.link() != "26.11.0" {
+		t.Fatalf("the rollback once the database answers: exit %d, link %s\n%s", code, k2.link(), k2.out)
 	}
 }
 

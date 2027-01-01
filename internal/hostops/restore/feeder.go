@@ -5,8 +5,10 @@ import (
 	"embed"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"time"
 
@@ -44,6 +46,12 @@ type Feeder struct {
 	// Owner is the user id the decrypted files are given to, the postgres user of the container, whose restore_command reads them. The
 	// feeder runs as root, and a file of mode 0600 that root made is unreadable there. 0 or less leaves them as made.
 	Owner int
+	// Plan is the recovery being fed. It says what may be answered for a file whose line is there and whose object is gone (absent). The
+	// zero Plan lets nothing be missing.
+	Plan Plan
+
+	// lost are the segments answered `.none` although the catalog names them, which a failed recovery is told.
+	lost []string
 
 	index map[string]catalog.Line // plain name to its line
 	order map[int][]string        // timeline to the segment names in order
@@ -151,11 +159,17 @@ func (f *Feeder) Step(ctx context.Context) (int, error) {
 				return n, err
 			}
 		} else {
-			if err := f.publish(fr.out, name, l); err != nil {
+			switch err := f.publish(fr.out, name, l); {
+			case errors.Is(err, errNoObject):
+				if err := f.absent(fr.out, name, l, err); err != nil {
+					return n, err
+				}
+			case err != nil:
 				return n, err
+			default:
+				f.ahead(fr.out, name)
+				f.sweep(fr.out, name)
 			}
-			f.ahead(fr.out, name)
-			f.sweep(fr.out, name)
 		}
 		if err := fr.req.Remove(name); err != nil && !errors.Is(err, os.ErrNotExist) {
 			return n, err
@@ -177,6 +191,36 @@ func validOutName(n string) bool {
 	return n[0] != '.'
 }
 
+// errNoObject is a line whose object is not in the repository.
+var errNoObject = errors.New("restore: the repository does not hold the object of a line")
+
+// absent answers a request for a file that the catalog names and the repository does not hold. Such lines are ordinary: the WAL after a
+// Friday base ages away while its lines stay in the signed chain, as do old history files on the off-site machine (9.5), and PostgreSQL
+// asks for more than it needs: it reads ahead of the record it replays, also past the end of the base that a point restore stops at. What
+// may be answered depends on whether the recovery can still end right without the file. Where it cannot, the run stops here, loudly.
+func (f *Feeder) absent(out *os.Root, name string, l catalog.Line, cause error) error {
+	p := f.Plan
+	switch tl, _ := catalog.WALTimeline(l.Name); {
+	case p.Timeline == 0: // no plan says what recovery reads
+	case catalog.IsHistory(l.Name) && tl <= p.Base.Timeline:
+		// pg_basebackup put this file into the base's own pg_wal, which PostgreSQL reads when the archive has none.
+		return touchIn(out, name+".none")
+	case catalog.IsHistory(l.Name) && tl > p.Timeline:
+		// Above the target PostgreSQL asks only which timeline numbers are taken, and reads nothing of the file. `.none` would give the
+		// restore a number that an earlier one used, whose history and segments the catalog already names.
+		return f.put(out, name, func(io.Writer) error { return nil })
+	case catalog.IsSegment(l.Name) && (p.Point || !p.Target.IsZero()) && !slices.Contains(p.Needed, name):
+		// Past what step 1 proved the recovery reads. It has a target, so PostgreSQL refuses to end before reaching it ("recovery ended
+		// before configured recovery target was reached"): a file that was needed after all fails the restore and shortens nothing. A
+		// recovery to the end of the WAL has no such refusal, so there every file that is asked for must be there.
+		if !slices.Contains(f.lost, name) { // PostgreSQL asks for one again
+			f.lost = append(f.lost, name)
+		}
+		return touchIn(out, name+".none")
+	}
+	return fmt.Errorf("%w (%s, which this recovery needs): %w", ErrMissingWAL, name, cause)
+}
+
 // publish decrypts one object into out/, through a temporary name, after its hashes match the catalog line: the ciphertext's, which
 // the line signed, and the plain content's, which a WAL line records. A file that does not match is never published, and the error
 // stops the restore: recovery would otherwise wait on it. out/ is root-owned and the container cannot write it, so the temporary name
@@ -186,10 +230,24 @@ func (f *Feeder) publish(out *os.Root, name string, l catalog.Line) error {
 		return nil
 	}
 	src, err := os.Open(filepath.Join(f.Repo, filepath.FromSlash(catalog.ObjectPath(l))))
+	if errors.Is(err, os.ErrNotExist) {
+		return fmt.Errorf("%w: %w", errNoObject, err)
+	}
 	if err != nil {
 		return err
 	}
 	defer src.Close()
+	return f.put(out, name, func(dst io.Writer) error {
+		res, err := seal.Open(dst, src, f.Identities, maxWAL)
+		if err == nil && (res.CipherSHA256 != l.SHA256 || res.PlainSHA256 != l.Plain) {
+			err = fmt.Errorf("restore: %s does not match its line", name)
+		}
+		return err
+	})
+}
+
+// put makes out/name from what fill writes, owned by the user of the container. Nothing appears under the name when fill fails.
+func (f *Feeder) put(out *os.Root, name string, fill func(io.Writer) error) error {
 	tmp := "." + name + ".tmp"
 	dst, err := out.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
 	if err != nil {
@@ -199,10 +257,7 @@ func (f *Feeder) publish(out *os.Root, name string, l catalog.Line) error {
 			return err
 		}
 	}
-	res, err := seal.Open(dst, src, f.Identities, maxWAL)
-	if err == nil && (res.CipherSHA256 != l.SHA256 || res.PlainSHA256 != l.Plain) {
-		err = fmt.Errorf("restore: %s does not match its line", name)
-	}
+	err = fill(dst)
 	if err == nil && f.Owner > 0 {
 		err = dst.Chown(f.Owner, f.Owner)
 	}

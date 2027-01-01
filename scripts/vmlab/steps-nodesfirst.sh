@@ -41,7 +41,7 @@ NF_BLOCK_TITLE=vmlab-blockpage
 NF_CATALOG_DOMAINS=800000
 # The journal patterns of the kit's b6-verify.sh: trust and serving, and the hub's data.
 NF_JOURNAL_P='did not validate|NodeConfig (below|with other)|could not be stored|push_refused|cert_bundle_refused|chain_mismatch|state_damaged|dns_restart_failed|quarantine|nft_failed|endpoint_cut|cert_bundle_unreadable|unbound_refused|state_disk_short|run_short|spool_overrun'
-NF_JOURNAL_A='image_publish_failed|spool_bad_file|spool_off|catalog_refused|catalog_dns_refused|cert_bundle_unstored|spool_stuck|host_filter_unread'
+NF_JOURNAL_A='image_publish_failed|spool_bad_file|spool_off|catalog_refused|catalog_dns_refused|cert_bundle_unstored|spool_stuck|host_filter_unread|host_filter_found'
 
 # ---- small recorders (and nf_row and nf_prefixed of nodeslib.sh) ------------------------------------------------------------
 # nf_begin CASE: the case with the client asking both nodes every second, as `adopt` asks them.

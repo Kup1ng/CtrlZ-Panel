@@ -3,6 +3,8 @@ package restore
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"os"
 	"path/filepath"
@@ -168,6 +170,22 @@ func newRunRig(t *testing.T) *runRig {
 	r.host.needed = segName(1, 3)
 	r.in = Inputs{Lines: r.lines, Exists: all}
 	return r
+}
+
+// addSegment gives the rig one more WAL segment of timeline 1: an object and its line, which step 1 reads and hashes.
+func (r *runRig) addSegment(t *testing.T, seg uint64) {
+	t.Helper()
+	name := segName(1, seg) + ".zst.age"
+	body := []byte("wal segment after the base")
+	p := filepath.Join(r.repo, "wal", "00000001", name)
+	if err := os.WriteFile(p, body, 0o640); err != nil {
+		t.Fatal(err)
+	}
+	sum := sha256.Sum256(body)
+	l := r.lines[len(r.lines)-1]
+	l.N, l.Name, l.Size, l.SHA256 = l.N+1, name, int64(len(body)), hex.EncodeToString(sum[:])
+	r.lines = append(r.lines, l)
+	r.in.Lines = r.lines
 }
 
 type rngReader struct{}
@@ -575,5 +593,40 @@ func TestARepeatedStepTwoIsToldWhatTheFirstOneDecided(t *testing.T) {
 	}
 	if ph.resumeCalls != 2 || ph.gotPath != ph.path || ph.gotSum != "abc" || ph.gotNone || !ph.gotDown {
 		t.Fatalf("the repeat was told %q %q none=%v down=%v after %d calls", ph.gotPath, ph.gotSum, ph.gotNone, ph.gotDown, ph.resumeCalls)
+	}
+}
+
+// The lines Run is given were read before the drain of step 3. A segment the drain archived must still be fed: answered `.none` it would
+// end a recovery to the end of the WAL before it, and nothing would say so.
+func TestRunFeedsTheSegmentsThatTheDrainArchived(t *testing.T) {
+	r := newRunRig(t)
+	ctx := context.Background()
+	p, err := r.cfg.Start(ctx, r.in, []string{"no-replay"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rc, err := seal.ParseRecipients([]byte(r.cfg.Identities[0].(*age.HybridIdentity).Recipient().String() + "\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	name := segName(1, 4) + ".zst.age"
+	var object bytes.Buffer
+	res, err := seal.Seal(&object, strings.NewReader("wal-four"), rc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(r.repo, "wal", "00000001", name), object.Bytes(), 0o640); err != nil {
+		t.Fatal(err)
+	}
+	drained := r.lines[len(r.lines)-1]
+	drained.N, drained.Name, drained.Size, drained.SHA256, drained.Plain = drained.N+1, name, res.CipherSize, res.CipherSHA256, res.PlainSHA256
+	now := append(append([]catalog.Line(nil), r.lines...), drained)
+	r.cfg.Reread = func(context.Context) ([]catalog.Line, error) { return now, nil }
+	r.host.needed = segName(1, 4)
+	if err := r.cfg.Run(ctx, p, r.lines); err != nil {
+		t.Fatal(err)
+	}
+	if r.host.gotWAL != "wal-four" {
+		t.Fatalf("recovery was fed %q", r.host.gotWAL)
 	}
 }

@@ -74,8 +74,17 @@ describe("docs/runbooks/p4-nodes.md and the runbook page", () => {
   // Catches: a command of the page that the file does not have, or the other way round for the two that the diagnosis starts from.
   it("gives the packet filter commands of the page", () => {
     const commands = [...page.matchAll(/"(sudo [^"]+)"/g)].map((found) => found[1]!);
-    expect(commands).toEqual(expect.arrayContaining(["sudo journalctl -u ctrlz-agent | grep host_filter_unread", "sudo nft list ruleset"]));
+    expect(commands).toEqual(expect.arrayContaining(["sudo journalctl -u ctrlz-agent | grep host_filter_", "sudo nft list ruleset"]));
     for (const command of commands) expect(doc, command).toContain(command);
+  });
+
+  // The Node writes two lines about its packet filter check, and the one that names the rule's chain begins where a grep of the
+  // other ends. Catches: the file or the page going back to a grep of one code, which finds nothing on a node that found a rule.
+  // The longer command holds the shorter one as a part, so the file is asked for the whole command between its backticks.
+  it("greps both journal lines of the packet filter check", () => {
+    expect(doc).toContain("`sudo journalctl -u ctrlz-agent | grep host_filter_`");
+    expect(doc).not.toMatch(/grep host_filter_[a-z]/);
+    expect(page).not.toMatch(/grep host_filter_[a-z]/);
   });
 
   it("names the free outgoing interface option the installer takes", () => {

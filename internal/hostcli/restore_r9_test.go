@@ -5,7 +5,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/Kup1ng/CtrlZ-Panel/internal/hostops/catalog"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/hostops/restore"
 )
 
@@ -17,7 +16,7 @@ import (
 func TestARestoreToATimeIsRefusedBeforeItStartsWhenNoDatabaseOfThisSystemGivesTheFacts(t *testing.T) {
 	e, ops := restoreEnv(t)
 	c := newR7Chain(t, e.Backup.Paths.Repo)
-	to := c.walAt.UTC().Format(catalog.TimeLayout)
+	to := c.baseEnd()
 	args := []string{"--verify-key", c.vk, "--last-worked", r7Typed(c)}
 
 	newServer := &r7Host{data: t.TempDir(), owner: false}

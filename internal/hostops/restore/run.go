@@ -72,6 +72,8 @@ type Promotion struct {
 	At       time.Time
 	Timeline int
 	ForkLSN  string
+	// LastCommit is the newest commit the recovery to a time replayed; zero when the recovery had no time or PostgreSQL did not say.
+	LastCommit time.Time
 }
 
 // FactsPinner is implemented by a Host that takes the facts of 9.7 in step 2. Run asks for the pinned file after the step so that
@@ -143,6 +145,8 @@ type Config struct {
 	Release string
 	// Last is the anchor `LINE:HASH` of --last. Start writes it into restore.json so that a resume reads the same chain (State.Last).
 	Last string
+	// From is the `--repo DIR` when that is not the server's own repository. Start writes it into restore.json (State.Repo).
+	From string
 	// Out is where step 4 tells what it left out of the catalog copy; nil is silent.
 	Out io.Writer
 	// NewRunID makes the id of the ops_runs row of this restore (9.13 item 17); nil leaves it empty and no row is written.
@@ -150,6 +154,12 @@ type Config struct {
 	Now      func() time.Time
 	// Poll is the pause of the feeder between looks at req/ (0 means its default).
 	Poll time.Duration
+	// Reread answers the verified catalog as it is after the drain of step 3, which is what the feeder must read: the lines Run is given
+	// were read before it, a segment that the drain archived has no line among them, the feeder would answer it `.none`, and a recovery to
+	// the end of the WAL would end before it without an error. With `--repo DIR` or `--last` the recovery still reads DIR only, or up to the
+	// anchor only: what the drain archived stays in the server's repository, which the command says before it is confirmed. nil keeps the
+	// lines of Run (a scratch recovery drains nothing).
+	Reread func(ctx context.Context) ([]catalog.Line, error)
 	// PGUID is the user id the postgres process of the recovery container runs as. The data directory and the feed are given to it,
 	// since the host extracts as root and the container drops every capability (P7A5-r1-12, r1-22). 0 means the image's 999; -1 leaves
 	// ownership alone (a test that is not root).
@@ -196,7 +206,10 @@ func (c Config) Start(ctx context.Context, in Inputs, flags []string) (Plan, err
 			return p, err
 		}
 	}
-	st := State{StartedAt: stamp(c.Now()), Step: 1, Timeline: p.Timeline, BaseName: p.Base.Name, BaseLine: p.Base.N, Flags: flags, Last: c.Last, Release: c.Release}
+	st := State{StartedAt: stamp(c.Now()), Step: 1, Timeline: p.Timeline, BaseName: p.Base.Name, BaseLine: p.Base.N, Point: p.Point, Flags: flags, Last: c.Last, Repo: c.From, Release: c.Release}
+	if len(p.Needed) > 0 {
+		st.WALEnd = p.Needed[len(p.Needed)-1]
+	}
 	if c.NewRunID != nil {
 		st.RunID = c.NewRunID()
 	}
@@ -321,7 +334,9 @@ func (c Config) Run(ctx context.Context, p Plan, lines []catalog.Line) error {
 			// user and would skip an unreadable postgresql.auto.conf, so restore_command and the targets would never load (P7A5-r2-7).
 			return c.chownTree(c.Host.DataDir())
 		}},
-		{6, "recovery", func(ctx context.Context, s *State) error { return c.recover(ctx, p, lines, s) }},
+		{6, "recovery", func(ctx context.Context, s *State) error {
+			return c.recover(ctx, p, lines, s, "run `restore full --resume`")
+		}},
 		{7, "verify the database", func(ctx context.Context, s *State) error {
 			// Before Verify starts the real server (HistoryKeeper).
 			if k, ok := c.Host.(HistoryKeeper); ok {
@@ -505,7 +520,7 @@ const confMarker = "# ctrlz restore: recovery settings\n"
 // writeRecovery appends the settings to postgresql.auto.conf and makes recovery.signal. The file is replaced whole through a temporary
 // name, and a block of an earlier try of this step is cut first, so the step can run again.
 func (c Config) writeRecovery(p Plan) error {
-	rec := Recovery{Target: p.Target, Timeline: p.Timeline}
+	rec := Recovery{Target: p.Target, Timeline: p.Timeline, Immediate: p.Point}
 	dir := c.Host.DataDir()
 	root, err := os.OpenRoot(dir)
 	if err != nil {
@@ -525,23 +540,45 @@ func (c Config) writeRecovery(p Plan) error {
 	return touchIn(root, "recovery.signal")
 }
 
-func (c Config) recover(ctx context.Context, p Plan, lines []catalog.Line, s *State) error {
+// again is what the operator does once a file that recovery lacked is back. A full restore and a scratch recovery go on in different ways,
+// and the command of one must not be offered to the other: `restore full` replaces the whole database.
+func (c Config) recover(ctx context.Context, p Plan, lines []catalog.Line, s *State, again string) error {
 	feed := c.Host.FeedDir()
 	if err := c.prepareFeed(feed); err != nil {
 		return err
 	}
-	fd := &Feeder{Repo: c.Repo, Dir: feed, Lines: lines, Identities: c.Identities, Poll: c.Poll, Owner: c.pguid()}
+	if c.Reread != nil {
+		now, err := c.Reread(ctx)
+		if err != nil {
+			return fmt.Errorf("the catalog cannot be read again after the drain: %w", err)
+		}
+		lines = now
+	}
+	// Step 1 proved the WAL whole on the lines read before the drain. A recovery to the end of the WAL takes the first position without a line
+	// for its end, so a hole in what was added is told. It does not stop the run: the data has moved, and nothing past a hole can be replayed.
+	if c.Out != nil && p.Target.IsZero() && !p.Point {
+		if missing, later := holeAfter(lines, p); missing != "" {
+			fmt.Fprintf(c.Out, "restore: no line of the catalog names WAL segment %s, so recovery ends before it; %d later segment(s) that the catalog names are not replayed\n", missing, later)
+		}
+	}
+	fd := &Feeder{Repo: c.Repo, Dir: feed, Lines: lines, Identities: c.Identities, Poll: c.Poll, Owner: c.pguid(), Plan: p}
 	rctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	pump := func(ctx context.Context) error { _, err := fd.Step(ctx); return err }
-	pr, err := c.Host.Recover(rctx, Recovery{Target: p.Target, Timeline: p.Timeline, FetchPath: DefaultFetchPath}, pump)
+	pr, err := c.Host.Recover(rctx, Recovery{Target: p.Target, Timeline: p.Timeline, Immediate: p.Point, FetchPath: DefaultFetchPath}, pump)
 	if err != nil {
+		if len(fd.lost) > 0 {
+			return fmt.Errorf("%w (the catalog names %s and the repository does not hold it: where recovery needed it, copy it back from the off-site copy and %s)", err, strings.Join(fd.lost, ", "), again)
+		}
 		return err
 	}
 	if pr.Timeline <= p.Timeline {
 		return fmt.Errorf("the promoted server is on timeline %d, which is not above %d", pr.Timeline, p.Timeline)
 	}
 	s.PromotedAt, s.ForkLSN, s.NewTimeline = stamp(pr.At), pr.ForkLSN, pr.Timeline
+	if !pr.LastCommit.IsZero() {
+		s.LastCommit = stamp(pr.LastCommit)
+	}
 	return nil
 }
 
@@ -717,6 +754,11 @@ func (c Config) prepareFeed(feed string) error {
 		if err := root.Chmod(d.name, d.mode); err != nil {
 			return err
 		}
+		// The feed outlives a recovery that failed, and a rehearsal uses the same one. fetch.sh believes a `.none` or a file it finds before
+		// the feeder has answered, so a stale `.none` would end a recovery to the end of the WAL there, without an error.
+		if err := emptyFeedDir(root, d.name); err != nil {
+			return err
+		}
 		if u := c.pguid(); d.owned && u >= 0 {
 			lchown := func() error { return root.Lchown(d.name, u, u) }
 			if c.Chown != nil { // a test that is not root records the call instead
@@ -725,6 +767,26 @@ func (c Config) prepareFeed(feed string) error {
 			if err := lchown(); err != nil {
 				return err
 			}
+		}
+	}
+	return nil
+}
+
+// emptyFeedDir removes what an earlier recovery left in req/ or out/. Everything goes through a root on the directory, so a link the
+// container planted is removed as a link.
+func emptyFeedDir(feed *os.Root, name string) error {
+	dir, err := feed.OpenRoot(name)
+	if err != nil {
+		return err
+	}
+	defer dir.Close()
+	ents, err := readNames(dir)
+	if err != nil {
+		return err
+	}
+	for _, e := range ents {
+		if err := dir.RemoveAll(e.Name()); err != nil {
+			return err
 		}
 	}
 	return nil

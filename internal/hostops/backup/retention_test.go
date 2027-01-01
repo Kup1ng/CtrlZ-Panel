@@ -86,8 +86,10 @@ func TestRetentionPlanPostgres(t *testing.T) {
 	walGap := walAt(ago(day(25)), 1, 0x04) // not in any range, older than the anchor's start
 	walAnchor := walAt(anchor.At().Add(time.Minute), 1, 0x05)
 	walNew := walAt(ago(time.Hour), 1, 0x09)
-	lines := []catalog.Line{walOld, friOldB, friB, walFri, walFriOut, walGap, older, anchor, walAnchor, b3, b1, walNew}
-	got := deleted(Plan(lines, planNow))
+	// In the order of a chain, by time: the line written last is the one with the latest date while the clock only moves forward.
+	lines := []catalog.Line{friOldB, walOld, walGap, friB, walFri, walFriOut, older, anchor, walAnchor, b3, b1, walNew}
+	sort.SliceStable(lines, func(i, j int) bool { return lines[i].At().Before(lines[j].At()) })
+	got := deleted(Plan(lines, planNow, nil))
 	for _, gone := range []catalog.Line{walOld, friOldB, walFriOut, walGap, older} {
 		if !strings.Contains(got, gone.Name) {
 			t.Errorf("%s is kept", gone.Name)
@@ -104,10 +106,10 @@ func TestRetentionPlanPostgres(t *testing.T) {
 func TestRetentionNeverDeletesTheOnlyBase(t *testing.T) {
 	b := baseAt(ago(day(20)), 1, "0/2000028", "0/2000100")
 	w := walAt(ago(day(19)), 1, 0x03)
-	if got := deleted(Plan([]catalog.Line{b, w}, planNow)); got != "" {
+	if got := deleted(Plan([]catalog.Line{b, w}, planNow, nil)); got != "" {
 		t.Fatalf("deleted: %s", got)
 	}
-	if got := deleted(Plan(nil, planNow)); got != "" {
+	if got := deleted(Plan(nil, planNow, nil)); got != "" {
 		t.Fatalf("an empty catalog deleted %s", got)
 	}
 }
@@ -125,7 +127,7 @@ func TestRetentionClickHouseSecretsAndHistory(t *testing.T) {
 		lines = append(lines, l)
 		secNames = append(secNames, l.Name)
 	}
-	got := deleted(Plan(lines, planNow))
+	got := deleted(Plan(lines, planNow, nil))
 	// The newest 7 ClickHouse objects stay; the two oldest go.
 	for i, n := range chNames {
 		if (i >= 7) != strings.Contains(got, n) {
@@ -140,13 +142,13 @@ func TestRetentionClickHouseSecretsAndHistory(t *testing.T) {
 	}
 	// A secrets set that is the only one stays whatever its age.
 	only := setAt(catalog.KindSecrets, ago(day(200)))
-	if got := deleted(Plan([]catalog.Line{only}, planNow)); got != "" {
+	if got := deleted(Plan([]catalog.Line{only}, planNow, nil)); got != "" {
 		t.Fatalf("the only secrets object: %s", got)
 	}
 	// History files stay while a base or segment of their timeline or a later one stays.
 	base2 := baseAt(ago(day(1)), 2, "0/9000028", "0/9000100")
 	h1, h2, h3 := histAt(ago(day(40)), 1), histAt(ago(day(40)), 2), histAt(ago(day(40)), 3)
-	got = deleted(Plan([]catalog.Line{h1, h2, h3, base2}, planNow))
+	got = deleted(Plan([]catalog.Line{h1, h2, h3, base2}, planNow, nil))
 	if strings.Contains(got, h1.Name) || strings.Contains(got, h2.Name) || !strings.Contains(got, h3.Name) {
 		t.Fatalf("history files: deleted %q", got)
 	}
@@ -166,7 +168,7 @@ func TestRetentionKeepsTheSecretsAKeptBaseNeeds(t *testing.T) {
 		l := setAt(catalog.KindSecrets, ago(day(2)+time.Duration(i)*4*time.Minute))
 		rotation = append(rotation, l)
 	}
-	got := deleted(Plan(append(lines, rotation...), planNow))
+	got := deleted(Plan(append(lines, rotation...), planNow, nil))
 	if strings.Contains(got, old.Name) {
 		t.Error("the set from before the rotation is deleted while a base from before it is kept")
 	}
@@ -181,7 +183,7 @@ func TestRetentionKeepsTheSecretsAKeptBaseNeeds(t *testing.T) {
 	// With the only base older than 35 days, a set written after it stays as well: a restore may ask for any time since.
 	lone := baseAt(ago(day(45)), 1, "0/2000028", "0/2000100")
 	since := setAt(catalog.KindSecrets, ago(day(40)))
-	got = deleted(Plan([]catalog.Line{lone, stale, old, since, rotation[0]}, planNow))
+	got = deleted(Plan([]catalog.Line{lone, stale, old, since, rotation[0]}, planNow, nil))
 	if strings.Contains(got, since.Name) || strings.Contains(got, old.Name) || !strings.Contains(got, stale.Name) {
 		t.Errorf("with one old base: %s", got)
 	}
@@ -243,29 +245,48 @@ func TestRetentionRemovesObjectsAndOldCatalogFiles(t *testing.T) {
 	}
 }
 
+// A span ends at a gap line and a base after it opens the next; the newest window is the one that ends last. Mutation: the segments after
+// a gap line extending the span of a base from before it.
 func TestWindows(t *testing.T) {
-	mk := func(k catalog.Kind, tl int, at string) catalog.Line {
-		seq++
-		l := catalog.Line{N: int64(seq), Kind: k, Timeline: tl, Time: at, EndTime: at, Name: fmt.Sprintf("%08X0000000000%06X.zst.age", max(tl, 1), seq)}
-		return l
+	at := func(h, m int) time.Time { return time.Date(2026, 12, 1, h, m, 0, 0, time.UTC) }
+	b1 := baseAt(at(1, 0), 1, "0/3000028", "0/3000100")
+	w3, w4 := walAt(at(1, 1), 1, 3), walAt(at(2, 0), 1, 4)
+	g := catalog.Line{Kind: catalog.KindGap, Reason: "queue", Time: at(3, 0).Format(catalog.TimeLayout)}
+	w5 := walAt(at(4, 0), 1, 5)
+	b2 := baseAt(at(5, 0), 1, "0/6000028", "0/6000100")
+	w6, w7 := walAt(at(5, 1), 1, 6), walAt(at(6, 0), 1, 7)
+	number := func(lines ...catalog.Line) []catalog.Line {
+		for i := range lines {
+			lines[i].N = int64(i + 1)
+		}
+		return lines
 	}
-	b1 := mk(catalog.KindBase, 1, "2026-12-01T01:00:00Z")
-	w1 := mk(catalog.KindWAL, 1, "2026-12-01T02:00:00Z")
-	g := mk(catalog.KindGap, 0, "2026-12-01T03:00:00Z")
-	w2 := mk(catalog.KindWAL, 1, "2026-12-01T04:00:00Z")
-	b2 := mk(catalog.KindBase, 1, "2026-12-01T05:00:00Z")
-	w3 := mk(catalog.KindWAL, 1, "2026-12-01T06:00:00Z")
 	all := func(catalog.Line) bool { return true }
-	ws := Windows([]catalog.Line{b1, w1, g, w2, b2, w3}, all)
-	if len(ws) != 1 || ws[0].From.Format(catalog.TimeLayout) != b2.EndTime || ws[0].To.Format(catalog.TimeLayout) != w3.Time {
-		t.Fatalf("a gap closes the window and a base opens it: %+v", ws)
+	ws := Windows(number(b1, w3, w4, g, w5, b2, w6, w7), all)
+	if len(ws) != 2 || !ws[0].From.Equal(at(1, 0)) || !ws[0].To.Equal(at(2, 0)) || !ws[1].From.Equal(at(5, 0)) || !ws[1].To.Equal(at(6, 0)) {
+		t.Fatalf("a gap closes the window and a base opens the next: %+v", ws)
 	}
-	// With the later base's object gone, the window is the earlier span, closed at the gap.
-	ws = Windows([]catalog.Line{b1, w1, g, w2}, all)
-	if len(ws) != 1 || ws[0].To.Format(catalog.TimeLayout) != w1.Time {
+	if best, ok := NewestWindow(ws, at(7, 0)); !ok || !best.From.Equal(at(5, 0)) {
+		t.Fatalf("the newest window: %+v", best)
+	}
+	// A window that starts after now, which a clock running ahead dated, is not the newest one unless there is no other. Mutation: the
+	// window that ends last, whatever it starts.
+	dated := []Window{ws[0], ws[1], {Timeline: 1, From: at(9, 0), To: at(9, 0), Point: true}}
+	if best, ok := NewestWindow(dated, at(7, 0)); !ok || !best.From.Equal(at(5, 0)) {
+		t.Fatalf("with a point dated ahead: %+v", best)
+	}
+	if best, ok := NewestWindow(dated[2:], at(7, 0)); !ok || !best.Point {
+		t.Fatalf("with that point alone: %+v", best)
+	}
+	// With the later base gone, the window is the earlier span, closed at the gap.
+	ws = Windows(number(b1, w3, w4, g, w5), all)
+	if len(ws) != 1 || !ws[0].To.Equal(at(2, 0)) {
 		t.Fatalf("the span before a gap: %+v", ws)
 	}
-	if _, open := LastGapWithoutBase([]catalog.Line{b1, g, w2}); !open {
+	if _, ok := NewestWindow(nil, at(7, 0)); ok {
+		t.Fatal("a window of nothing")
+	}
+	if _, open := LastGapWithoutBase([]catalog.Line{b1, g, w5}); !open {
 		t.Fatal("a gap with no base after it is open")
 	}
 	if _, open := LastGapWithoutBase([]catalog.Line{g, b2}); open {

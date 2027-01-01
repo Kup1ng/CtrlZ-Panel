@@ -507,7 +507,9 @@ func lastLine(stored map[string][]byte) (int64, string) {
 // this machine's age rule has not passed yet.
 func requiredObjects(lines []catalog.Line, st state, now time.Time) []catalog.Line {
 	gone := map[string]bool{}
-	for _, l := range backup.Plan(lines, now).Delete {
+	// Which of the server's objects are still there is not known here, and counting every base asks for no more than the server keeps.
+	// (backup.Plan leaves out its floor of two bases here: a server of an earlier release has no such floor.)
+	for _, l := range backup.Plan(lines, now, nil).Delete {
 		gone[catalog.ObjectPath(l)] = true
 	}
 	var out []catalog.Line

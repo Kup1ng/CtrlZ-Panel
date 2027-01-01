@@ -120,10 +120,6 @@ func (d PreflightDeps) withDefaults() PreflightDeps {
 func preflightProblems(p restore.Plan, d PreflightDeps, now, lastWorked time.Time, staleFlag bool) []string {
 	d = d.withDefaults()
 	var out []string
-	if !p.Newest.IsZero() && now.Before(p.Newest) {
-		out = append(out, fmt.Sprintf("the clock of this server (%s) is before the newest catalog line (%s): a restore line written now would be dated before its own chain; set the clock first",
-			now.UTC().Format(catalog.TimeLayout), p.Newest.UTC().Format(catalog.TimeLayout)))
-	}
 	// Step 4 writes the plain tar of the base into the work directory and extracts it into the data directory. The two can be two disks (the ops
 	// directory is on the root disk, the volumes may be on their own): each then holds one copy, and one disk holds both.
 	data := existingAncestor(filepath.Dir(restore.DefaultPGData))
@@ -158,10 +154,19 @@ func preflightProblems(p restore.Plan, d PreflightDeps, now, lastWorked time.Tim
 		// The newest state a run can recover: the live database when there is one (its facts are as of now), else the end of the archived WAL (a scratch
 		// recovery to it, or the restore itself, which is that state). With --to the same holds, since the facts come from the newest state and not from the target.
 		state := p.To
-		if d.LiveDatabase() {
+		live := d.LiveDatabase()
+		if live {
 			state = now
 		}
-		if behind := lastWorked.Sub(state); behind > staleLimit && !staleFlag {
+		switch behind := lastWorked.Sub(state); {
+		// An archive whose newest segment is dated later than now was written by a clock that ran ahead: its date says nothing about how old
+		// its facts are, and reading it as fresh would bring back claims released since without the operator saying so.
+		case !live && state.After(now.Add(time.Minute)):
+			if !staleFlag {
+				out = append(out, fmt.Sprintf("the newest state this run can recover is dated %s, later than the clock of this server: the times of this archive cannot be trusted, so how old its facts are is not known. Say why you go on with --stale-facts REASON (mistake, compromise or a reason of 3 item 4), or check the clock of this server",
+					state.UTC().Format(catalog.TimeLayout)))
+			}
+		case behind > staleLimit && !staleFlag:
 			out = append(out, fmt.Sprintf("the newest state this run can recover is %s, %d minutes older than the time you typed (%s): the facts of that state are stale. Say why with --stale-facts REASON (mistake, compromise or a reason of 3 item 4), or check the time",
 				state.UTC().Format(catalog.TimeLayout), int(behind/time.Minute), lastWorked.UTC().Format(catalog.TimeLayout)))
 		}

@@ -142,7 +142,7 @@ sudo ctrlz backup status
 sudo ctrlz backup verify [--verify-key FILE] [--last LINE:HASH] [--all]
 ```
 
-- `status` prints the recovery window of each timeline, as `timeline N: FROM to TO`. It says `no recovery window` when there is none, and names a gap that has no base after it.
+- `status` prints the recovery windows of each timeline, as `timeline N: FROM to TO` in UTC: every second of such a window can be restored. Times that a wrong clock of the server wrote twice are [left out](#clock). A line `timeline N: the point T alone` is a base whose later WAL is not in the repository, so only the moment that base ended, T, can be restored from it ([how](/docs/tech/restore#limits)). It says `no recovery window` when there is none, and names a gap that has no base after it.
 - `verify` checks the chain, that each line has its object, and a part of the objects again. `--all` rehashes every object. It then checks the audit chain of the database against the heads in the catalog.
 - `--verify-key FILE` judges the chain by your offline verify key instead of the one on the server.
 - `--last LINE:HASH` is the last line you know to be good. Nothing after it is trusted.
@@ -195,7 +195,7 @@ The records of the earlier restores are then read from the audit log of the data
 
 ## The Backup page and its alerts \{#page\}
 
-The [Backup page](/backup) is read-only. It shows the window, the newest object of each kind, the free space, when the recipients last changed and the result of the last check. The panel raises an alert for these. Until `backup init` has run you will see `backup_no_recipient`. After it, on a host of this release you will see `backup_no_offsite` from the first day, and `rehearsal_late` after 32 days. Both stay until the off-site copy exists and a [rehearsal](/docs/tech/restore#rehearse) has recorded a good run.
+The [Backup page](/backup) is read-only. It shows the newest recovery window (older windows and single points are listed by `status`), the newest object of each kind, the free space, when the recipients last changed and the result of the last check. The panel raises an alert for these. Until `backup init` has run you will see `backup_no_recipient`. After it, on a host of this release you will see `backup_no_offsite` from the first day, and `rehearsal_late` after 32 days. Both stay until the off-site copy exists and a [rehearsal](/docs/tech/restore#rehearse) has recorded a good run.
 
 | Alert | When |
 |---|---|
@@ -205,7 +205,7 @@ The [Backup page](/backup) is read-only. It shows the window, the newest object 
 | `backup_clickhouse_late` | No good analytics backup for 26 hours. |
 | `backup_gap` | A gap with no base after it. |
 | `backup_no_recipient`, `backup_recipients_changed` | No recipients (also while `backup init` has not run, or did not finish), or they changed in the last 24 hours. |
-| `backup_verify_failed`, `audit_chain_broken` | The last check failed, or the audit chain does not match the catalog. |
+| `backup_verify_failed`, `audit_chain_broken` | The last check failed, retention was held back because the clock and the catalog [do not agree](#retention), or the audit chain does not match the catalog. |
 | `backup_disk` | Under 20 percent free on the repository disk. |
 | `backup_no_offsite` | No off-site copy has ever been acknowledged. Set up the [off-site copy](#offsite). |
 | `backup_offsite_late` | An off-site pull was set up, but its last acknowledgement is over 24 hours old, or its last complete set is over 50 hours old. |
@@ -218,8 +218,20 @@ The [Backup page](/backup) is read-only. It shows the window, the newest object 
 | What | Kept |
 |---|---|
 | Bases and all WAL | 14 days. |
-| Friday bases, with the WAL they need | 5 weeks. |
+| Friday bases, each with the WAL that makes it consistent | 5 weeks. After the 14 days, such a base restores only the moment it ended. |
 | Analytics backups | The newest 7. |
 | Secrets sets | 35 days, and longer while a kept base may need one. The newest always stays. |
+
+Retention judges ages by the clock of the server, so it does not trust that clock blindly. The two newest bases always stay, with the WAL from the older of them. While the catalog line written last is more than 5 minutes later than the clock, nothing is deleted. While the newest base is more than 48 hours old, ages are counted as of two days after that base: what had aged by then still goes. If the disk then still cannot take the next base, ages are counted a day later, again and again, until it can and no further. If no day would make the room, nothing more is removed and the disk needs more space. Either way the nightly run fails and says why, and the panel raises `backup_verify_failed`. Check the time on the server and that base backups run.
+
+### After the clock was wrong \{#clock\}
+
+A clock that ran ahead and was then set right leaves dates in the catalog that are not true. Nothing has to be repaired, and retention goes on once the next line is written. Take a base as soon as the clock is right, so that the times after it can be restored:
+
+```
+sudo ctrlz backup run base
+```
+
+The times that the clock jumped over and the times it wrote twice cannot be restored: `status` leaves them out of the windows and adds a `note:` line, and [a restore](/docs/tech/restore#limits) refuses them and says what can be restored. A base made while the clock ran ahead gives back only the moment it ended.
 
 Nothing inside the retention is deleted to make room. To use a backup, see [Restore](/docs/tech/restore). To change the identities, see [Rotating keys](/docs/tech/key-rotation).

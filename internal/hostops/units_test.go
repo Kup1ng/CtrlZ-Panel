@@ -268,3 +268,14 @@ func TestNoUnitRunsAFileOfTheReleaseByItsName(t *testing.T) {
 		t.Fatalf("the test read %d Exec lines of the tree: it no longer reads them", execs)
 	}
 }
+
+// The runs that judge or date copies by the clock start after time-sync.target, by ordering alone (T407-backup-S4). Mutations: the target
+// is dropped from After=; a requirement on it is added, so that a panel with no time source stops backing up.
+func TestBackupUnitsThatTrustTheClockWaitForTimeSync(t *testing.T) {
+	for _, name := range []string{"ctrlz-backup-base.service", "ctrlz-backup-nightly.service"} {
+		has(t, name, "After=docker.service ctrlz-panel.service time-sync.target")
+		lacks(t, name, "Wants=time-sync.target")
+		lacks(t, name, "Requires=")
+		lacks(t, name, "BindsTo=")
+	}
+}

@@ -3,6 +3,7 @@ package hostops
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io/fs"
 	"os"
@@ -202,24 +203,49 @@ func (d *doctor) mounts() {
 	if _, err := os.Stat(root); err != nil {
 		d.add("config files", false, "%s: not found", root)
 	} else {
-		_ = filepath.WalkDir(root, func(path string, e fs.DirEntry, err error) error {
-			if err != nil || n > maxWalk {
-				return nil
-			}
-			n++
-			if e.IsDir() {
-				if msg, ok := d.owned(path, 0, 0, true, 0o755, true); !ok {
-					bad = append(bad, msg)
+		// scripts/ and host/ too: root runs or installs every file there, not only those with the names a container reads.
+		for _, tree := range []string{"deploy", "scripts", "host"} {
+			_ = filepath.WalkDir(filepath.Join(p.Opt, "current", tree), func(path string, e fs.DirEntry, err error) error {
+				if err != nil || n > maxWalk {
+					return nil
+				}
+				n++
+				if e.IsDir() {
+					if msg, ok := d.owned(path, 0, 0, true, 0o755, true); !ok {
+						bad = append(bad, msg)
+					}
+					return nil
+				}
+				if tree != "deploy" || configFile(e.Name()) {
+					if msg, ok := d.owned(path, 0, 0, true, 0o644, false); !ok {
+						bad = append(bad, msg)
+					}
 				}
 				return nil
-			}
-			if configFile(e.Name()) {
-				if msg, ok := d.owned(path, 0, 0, true, 0o644, false); !ok {
-					bad = append(bad, msg)
+			})
+		}
+		// `install` and `upgrade` refuse one of these two as a link of another user: said here, before they do.
+		for _, dir := range []string{p.Opt, filepath.Join(p.Opt, "releases")} {
+			if li, err := os.Lstat(dir); err == nil && li.Mode()&fs.ModeSymlink != 0 {
+				if uid, _, ok := d.env.Owner(dir, li); ok && uid != 0 {
+					bad = append(bad, fmt.Sprintf("%s: a link of uid %d, want root: run `chown -h root:root %s`, do not remove it", dir, uid, dir))
 				}
 			}
-			return nil
-		})
+		}
+		// The directories above them: whoever can write one can swap the release that root runs. A link is followed, since `current` is one.
+		for _, dir := range []string{filepath.Dir(p.Opt), p.Opt, filepath.Join(p.Opt, "releases"), filepath.Join(p.Opt, "current")} {
+			fi, err := os.Stat(dir)
+			if errors.Is(err, fs.ErrNotExist) {
+				continue
+			}
+			if err != nil {
+				bad = append(bad, dir+": cannot be read")
+				continue
+			}
+			if uid, _, ok := d.env.Owner(dir, fi); !ok || uid != 0 || fi.Mode().Perm()&0o022 != 0 {
+				bad = append(bad, fmt.Sprintf("%s: owner %d, mode %04o, want root with no write for group or others", dir, uid, uint32(fi.Mode().Perm())))
+			}
+		}
 		d.add("config files", len(bad) == 0 && n <= maxWalk, "%s", firstFew(bad, n > maxWalk, "root, files 0644, directories 0755"))
 	}
 	// Row 2: the secrets, root 0444 in a 0700 directory.

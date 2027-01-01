@@ -232,6 +232,12 @@ func TestTechDocsGiveThePortsOfANodeAndOfThePanel(t *testing.T) {
 				t.Errorf("%s: the node table opens %s to %q", lang, node[i][1], row[2])
 			}
 		}
+		// A firewall that keeps no state drops the replies to what the node opens itself. Its ephemeral range starts at 10240
+		// and its Unbound sends from 40000 to 41999 (the node's packaging/sysctl/60-ctrlz.conf, which this repository does not hold).
+		// Mutation caught: the line about such a firewall dropped, or given another range.
+		if nodes := subsection(t, lang, "overview", "ports", "node-ports"); !standsAlone(nodes, "10240") || !standsAlone(nodes, "41999") {
+			t.Errorf("%s: the node ports do not say which replies a firewall with no state has to let in", lang)
+		}
 		var got []string
 		for _, row := range tableRows(t, subsection(t, lang, "overview", "ports", "panel-ports")) {
 			got = append(got, row[0])
@@ -317,6 +323,73 @@ func TestTechDocsBuildTheSetOfSystemPackages(t *testing.T) {
 		}
 		if !strings.Contains(pageSection(t, lang, "upgrade", "os"), "(/docs/tech/build-release#os-debs)") {
 			t.Errorf("%s: the upgrade page asks for the file and does not say how it is made", lang)
+		}
+	}
+}
+
+// A resolver fix between two releases travels in a bundle of its own. Mutations caught: the paragraph that keeps Unbound out
+// of the set of system packages dropped; a step of the bundle dropped or its kind renamed; the folder filled from the node
+// debs and not from the set the gather step writes; the command the admin page prints renamed; the advertised node's refusal
+// left unsaid; the three packages of the bundle changed in the builder.
+func TestTechDocsBuildTheUnboundBundle(t *testing.T) {
+	root := repoRoot(t)
+	firstMatch(t, "scripts/release-debs.sh", `(mkdir -p unbound-debs)\n`)
+	firstMatch(t, "scripts/release-debs.sh", `(list_set unbound-debs)\n`)
+	packages := strings.Split(firstMatch(t, "internal/release/deb.go", `func unboundPackages\(\) \[\]string \{ return \[\]string\{(.+)\} \}`), ", ")
+	firstMatch(t, "cmd/ctrlz-release/main.go", `("unbound": signv1\.Kind_KIND_UNBOUND)`)
+	if slices.Contains(release.PanelKinds(), signv1.Kind_KIND_UNBOUND) {
+		t.Fatal("the panel file carries unbound now: the release page says not to pack it into bundles/")
+	}
+	for _, lang := range []string{"en", "fa"} {
+		note := pageSection(t, lang, "build-release", "os-debs")
+		if !strings.Contains(note, "(#unbound)") {
+			t.Errorf("%s: the set of system packages does not say where Unbound is", lang)
+		}
+		bundle := pageSection(t, lang, "build-release", "unbound")
+		var copies []string
+		for _, line := range strings.Split(bundle, "\n") {
+			if line = strings.TrimSpace(line); strings.HasPrefix(line, "cp ") {
+				copies = append(copies, line)
+			}
+		}
+		if want := []string{
+			"cp <node>/packaging/install/apply-debs.sh unbound-set/",
+			"cp gather/unbound-debs/packages.txt unbound-set/",
+			"cp gather/unbound-debs/*.deb unbound-set/debs/",
+		}; !slices.Equal(copies, want) {
+			t.Errorf("%s: the folder of the bundle is filled by %q, want %q", lang, copies, want)
+		}
+		var ops struct {
+			Kinds    map[string]string `json:"kinds"`
+			Versions map[string]any    `json:"versions"`
+		}
+		if err := json.Unmarshal([]byte(slurp(t, filepath.Join(root, "packages", "i18n", "messages", lang, "ops.json"))), &ops); err != nil {
+			t.Fatal(err)
+		}
+		button, _ := ops.Versions["fetch"].(string)
+		if ops.Kinds["unbound"] == "" || button == "" {
+			t.Fatalf("%s: ops.json no longer names the unbound card and its fetch button", lang)
+		}
+		wants := []string{
+			"./ctrlz-release build dir --kind unbound --from unbound-set --out unbound\n",
+			"./ctrlz-release pack --dir unbound --root root.json --out unbound-<version>.ctrlz\n",
+			"sudo ctrlz bundle import unbound-<version>.ctrlz\n",
+			"sudo ctrlz-node upgrade unbound <version>\n",
+			"(/docs/tech/root-ceremony#sign-release)",
+			"`--serving`",
+			ops.Kinds["unbound"],
+			strings.ReplaceAll(button, "{name}", "`<node>`"),
+		}
+		for _, p := range packages {
+			wants = append(wants, "`"+strings.Trim(p, `"`)+"`")
+		}
+		for _, want := range wants {
+			if !strings.Contains(bundle, want) {
+				t.Errorf("%s: the section of the Unbound bundle lacks %q", lang, want)
+			}
+		}
+		if strings.Contains(bundle, "--out bundles/") {
+			t.Errorf("%s: the Unbound bundle is packed into bundles/, which the panel build refuses", lang)
 		}
 	}
 }

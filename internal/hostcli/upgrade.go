@@ -284,6 +284,10 @@ func backupReady(st opsrec.Status, now time.Time) error {
 	if err != nil || now.Sub(t) > 10*time.Minute {
 		return errors.New("the newest wal line of the backup is older than ten minutes")
 	}
+	if t.Sub(now) > 5*time.Minute {
+		// The clock was set back and nothing has been written since, so the age of the newest line says nothing.
+		return errors.New("the newest wal line of the backup is dated after this server's clock: wait for the next wal run, or check the clock")
+	}
 	if _, ok := st.Newest["base"]; !ok {
 		return errors.New("the backup holds no base object yet")
 	}

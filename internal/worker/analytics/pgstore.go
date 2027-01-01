@@ -50,6 +50,14 @@ func (s pgStore) MaskedPurges(ctx context.Context, limit int) (out []store.Purge
 	return out, err
 }
 
+func (s pgStore) DuePurges(ctx context.Context, cutoff time.Time, limit int) (out []store.PurgeRow, err error) {
+	err = s.db.WithGlobal(ctx, store.TxOpts{ReadOnly: true}, func(g store.GlobalTx) (err error) {
+		out, err = g.PurgesDue(cutoff, limit)
+		return err
+	})
+	return out, err
+}
+
 func (s pgStore) Access(ctx context.Context, tenant uuid.UUID) (a store.PurgeAccess, ok bool, err error) {
 	err = s.db.WithTenant(ctx, tenant, store.TxOpts{ReadOnly: true}, func(tx store.Tx) (err error) {
 		a, ok, err = tx.PurgeAccess()
@@ -76,6 +84,23 @@ func (s pgStore) Mask(ctx context.Context, tenant, id uuid.UUID, at, used time.T
 		return err
 	})
 	return ok, err
+}
+
+// settleBatch is how many purges one transaction records (rule bounded-sweeps).
+const settleBatch = 500
+
+func (s pgStore) Settle(ctx context.Context, maskedBy, at time.Time) error {
+	for ctx.Err() == nil {
+		var n int
+		err := s.db.WithGlobal(ctx, store.TxOpts{}, func(g store.GlobalTx) (err error) {
+			n, err = g.PurgesSettle(maskedBy, at, settleBatch)
+			return err
+		})
+		if err != nil || n < settleBatch {
+			return err
+		}
+	}
+	return ctx.Err()
 }
 
 func (s pgStore) Done(ctx context.Context, tenant, id uuid.UUID, at time.Time) error {

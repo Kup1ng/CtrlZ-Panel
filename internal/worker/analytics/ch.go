@@ -75,9 +75,8 @@ func (c chConn) Mutations(ctx context.Context, table string) (int, bool, error) 
 	return int(pending), failing > 0, classify(rows.Err())
 }
 
-// qMaskedParts groups the active parts of the aggregate tables by partition and keeps the partitions that hold a delete mask. The TTL
-// end is the latest delete-TTL of the parts, the zero date when the server has none for a part.
-const qMaskedParts = `SELECT table, partition_id, sum(bytes_on_disk), min(min_time), max(delete_ttl_info_max), minIf(modification_time, has_lightweight_delete)
+// qMaskedParts groups the active parts of the aggregate tables by partition and keeps the partitions that hold a delete mask.
+const qMaskedParts = `SELECT table, partition_id, sum(bytes_on_disk), min(min_time), minIf(modification_time, has_lightweight_delete)
 FROM system.parts WHERE database = 'ctrlz' AND active AND table IN ('agg_counts', 'agg_category', 'agg_reason', 'agg_geo', 'agg_domain')
 GROUP BY table, partition_id HAVING countIf(has_lightweight_delete) > 0`
 
@@ -90,15 +89,11 @@ func (c chConn) MaskedParts(ctx context.Context) ([]Part, error) {
 	var out []Part
 	for rows.Next() {
 		var p Part
-		var minT, ttl, mod time.Time
-		if err := rows.Scan(&p.Table, &p.PartitionID, &p.Bytes, &minT, &ttl, &mod); err != nil {
+		var minT, mod time.Time
+		if err := rows.Scan(&p.Table, &p.PartitionID, &p.Bytes, &minT, &mod); err != nil {
 			return nil, classify(err)
 		}
 		p.MinTime, p.MaskedModified = minT, mod
-		// A part with no delete TTL reads as the epoch.
-		if ttl.Unix() > 86400 {
-			p.TTLEnd = ttl
-		}
 		out = append(out, p)
 	}
 	return out, classify(rows.Err())

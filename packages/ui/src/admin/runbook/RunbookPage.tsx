@@ -20,15 +20,16 @@ const MOVE = ["host", "bind", "wait", "swap", "advertised", "giveBack"] as const
 // p6-ops 7.5. The commands are here and not in the messages: they are typed as written in both languages, and each is drawn
 // left to right on its own line. The file docs/runbooks/p4-nodes.md has the same ones (runbookDoc.test.ts).
 const HOST_FILTER = [
-  {step: "journal", commands: ["sudo journalctl -u ctrlz-agent | grep host_filter_unread", "sudo nft -j -t list ruleset"]},
+  {step: "journal", commands: ["sudo journalctl -u ctrlz-agent | grep host_filter_", "sudo nft -j -t list ruleset"]},
   {step: "list", commands: ["sudo nft list ruleset"]},
   {step: "remove", commands: ["sudo ufw disable", "sudo nft -a list ruleset", "sudo nft delete rule FAMILY TABLE CHAIN handle NUMBER", "sudo nft chain FAMILY TABLE CHAIN '{ policy accept; }'"]},
   {step: "provider", commands: []},
   {step: "wait", commands: []},
 ] as const;
 // The words of `nft`, of the journal and of the usual foreign rules that a step names inside its sentence. They are here
-// and not in the messages because they are written the same in both languages.
-const NFT_TERMS = {clear: "alert_clear", hooks: "ingress, prerouting, input, output", words: "drop, reject, queue, limit, meter, quota", own: "inet ctrlz_agent", ban: "fail2ban", invalid: "ct state invalid drop", icmp: "ICMP", ports: "53, 80, 443, 853, 9444, 20000-20255"};
+// and not in the messages because they are written the same in both languages. The ports and the journal codes are the
+// Node's (internal/agent/hostcheck and internal/agent/alert); internal/lint holds them against a copy of its codes.
+const NFT_TERMS = {clear: "alert_clear", found: "host_filter_found", unread: "host_filter_unread", hooks: "ingress, prerouting, input, output", words: "drop, reject, queue, limit, meter, quota", xt: "xt", nat: "nat", own: "inet ctrlz_agent", inbound: "ingress, prerouting, input", output: "output", ports: "53, 80, 443, 853, 5300, 9444, 20000-20255", replies: "10240-41999", floor: "10240", clock: "123, 4460", ban: "fail2ban", invalid: "ct state invalid", echo: "echo-request", icmp: "ICMP", icmpsix: "ICMPv6", multicast: "ff00::/8", cloud: "169.254.0.0/16", platform: "168.63.129.16", unjudged: "postrouting, netdev egress", redirects: "dnat, redirect, tproxy"};
 
 export function RunbookPage() {
   const t = useTranslations("nodes");
@@ -104,6 +105,7 @@ export function RunbookPage() {
             {t("runbook.outside.title")}
           </h2>
           <p className="text-sm">{t("runbook.outside.text")}</p>
+          <p className="text-sm">{t.rich("runbook.outside.unjudged", {...NFT_TERMS, tech: (chunks) => <Tech>{chunks}</Tech>})}</p>
         </section>
         <Link href="/nodes" className={buttonVariants({variant: "secondary", size: "sm"})}>
           <Icon name="chevron" className="size-4 rotate-180 rtl:rotate-0" />

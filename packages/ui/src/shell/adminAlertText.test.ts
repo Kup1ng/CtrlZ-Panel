@@ -1,8 +1,10 @@
 import {readdirSync, readFileSync} from "node:fs";
 import {describe, expect, it} from "vitest";
 
+import {UPDATE_CLASSES} from "@ctrlz/api-client/admin/hooks/opsTypes.ts";
+
 import {CERT_ALERT_KEYS, CERT_ALERT_KINDS} from "../admin/updates/opsParts.ts";
-import {alertText, isSmsAlert, PROVIDER_NAMES} from "./adminAlertText.ts";
+import {alertText, isSmsAlert, PERIODIC_JOBS, PROVIDER_NAMES} from "./adminAlertText.ts";
 
 // Spec 13.6. What an alert says is chosen by its kind and its closed params; a kind or a class this client does not know falls
 // back to the generic words, so a newer API never breaks an older page. The last case proves every key that can be chosen is
@@ -17,6 +19,15 @@ const entry = (lang: string, kind: string): {title: string; text: string} => {
   if (!found) throw new Error(`${lang} alerts.${kind} is missing`);
   return found;
 };
+
+// Every Go file of the panel that is not a test or generated: a kind is declared or written in one of them.
+const goFiles = (dir: URL): string[] =>
+  readdirSync(dir, {withFileTypes: true}).flatMap((entry) => {
+    if (entry.isDirectory()) return entry.name === "gen" || entry.name === "testdata" ? [] : goFiles(new URL(`${entry.name}/`, dir));
+    return entry.name.endsWith(".go") && !entry.name.endsWith("_test.go") ? [readFileSync(new URL(entry.name, dir), "utf8")] : [];
+  });
+
+const all = (text: string, pattern: RegExp) => [...text.matchAll(pattern)].map((found) => found[1]!);
 
 const has = (tree: Tree) => (key: string) => {
   let node: string | Tree | undefined = tree;
@@ -194,7 +205,7 @@ describe("alertText", () => {
     expect(faFlap).not.toContain("یک روز");
   });
 
-  it("has words in both languages for the compiler's catalog_missing alert, and the other reasons of the compiler keep the generic line", () => {
+  it("has words in both languages for the compiler's catalog_missing alert, and a profile failure with no account keeps the generic line", () => {
     for (const lang of ["en", "fa"]) {
       const there = has(catalogue(lang));
       expect(alertText({kind: "compiler", params: {reason: "catalog_missing"}}, there), lang).toMatchObject({titleKey: "compiler_catalog_missing.title", textKey: "compiler_catalog_missing.text", code: "catalog_missing"});
@@ -300,6 +311,86 @@ describe("alertText", () => {
       expect(alertText({kind: "ingest_stopped", params: {key: "counters"}}, there).values.node, lang).toBe("");
       expect(alertText({kind: "host_filter", params: {key: id, node_id: id}}, there).runbookAnchor, lang).toBe("host-filter");
       expect(there("openRunbook"), lang).toBe(true);
+    }
+  });
+
+  // The hub is not the only writer: the worker, its jobs, the compiler and the SQL of the account functions raise alerts too, and the
+  // catalogue's 31 of one night all read as the generic line. The kinds and the closed reasons are read from their sources, so one added
+  // there without words fails here. Mutant: a kind or a reason reads as the generic line in one language, or its words hold an argument
+  // that the alert does not give.
+  it("reads no kind or reason of the other writers as the generic line, and fills every argument of its words", () => {
+    const go = goFiles(new URL("../../../../internal/", import.meta.url)).join("\n");
+    const kinds = new Set([
+      ...all(go, /^[ \t]*(?:const[ \t]+)?Alert\w*(?:[ \t]+AlertKind)?[ \t]*=[ \t]*"([a-z0-9_]+)"/gm),
+      ...all(go, /\bAlertOnce\([^,\n]+,[ \t]*"([a-z0-9_]+)"/g),
+    ]);
+    // The jobs whose failure raises an alert under the job's own kind.
+    const raising = /func p4Kind\(kind string\) bool \{([^}]*)\}/.exec(go)![1]!;
+    for (const name of all(raising, /\b(Kind\w+)/g)) kinds.add(new RegExp(`\\b${name}\\s*=\\s*"([a-z0-9_]+)"`).exec(go)![1]!);
+    const migrations = new URL("../../../../migrations/postgres/", import.meta.url);
+    for (const name of readdirSync(migrations).filter((f) => f.endsWith(".sql"))) {
+      const sql = readFileSync(new URL(name, migrations), "utf8");
+      for (const kind of all(sql, /INSERT INTO ctrlz\.alerts \(severity, kind, params\)\s*VALUES \([\s\S]*?'([a-z_]+)',\s*pg_catalog\.jsonb_build_object/g)) kinds.add(kind);
+    }
+    // `compiler` and `periodic` say what happened in their reason (below); `other` is the audit log's word for a kind it does not list.
+    for (const kind of ["compiler", "periodic", "other"]) expect(kinds.delete(kind), kind).toBe(true);
+    expect([...kinds]).toEqual(expect.arrayContaining(["catalog_filter_unavailable", "catalog_failed", "backup_wal_late", "update_stale", "host_firewall", "erasure_overdue", "plan_change", "user_phone_changed", "sms_payload"]));
+
+    const constants = (type: string) => all(go, new RegExp(`^[ \\t]*\\w+[ \\t]+${type}[ \\t]*=[ \\t]*"([a-z0-9_]+)"`, "gm"));
+    const compiler = goFiles(new URL("../../../../internal/compiler/", import.meta.url)).join("\n");
+    // `profile_failed` has its own test; `catalog_refused` is raised under the kind `catalog_failed`.
+    const reasons = all(compiler, /^[ \t]*Reason\w+[ \t]+Reason[ \t]*=[ \t]*"([a-z0-9_]+)"/gm).filter((r) => r !== "profile_failed" && r !== "catalog_refused");
+    expect(reasons).toEqual(expect.arrayContaining(["commit_failed", "block_page_refused", "schedule_failed"]));
+    const periodic = goFiles(new URL("../../../../internal/worker/periodic/", import.meta.url)).join("\n");
+    const periodicReasons = all(periodic, /^[ \t]*Reason\w+[ \t]+Reason[ \t]*=[ \t]*"([a-z0-9_]+)"/gm);
+    expect(periodicReasons).toEqual(expect.arrayContaining(["job_failed", "ddns_injected", "blob_gc_held"]));
+    expect([...PERIODIC_JOBS].sort()).toEqual(constants("Job").sort());
+    const causes = constants("nodesReason");
+    expect(causes.length).toBeGreaterThanOrEqual(4);
+
+    const node = "0f5c9a2e-1111-4222-8333-444455556666";
+    const tenant = "99999999-8888-4777-8666-555544443333";
+    const endpoint = "11111111-2222-4333-8444-555566667777";
+    // Alerts with the params their writers send, for the words that hold an argument.
+    const filled: {kind: string; params: Record<string, unknown>}[] = [
+      {kind: "catalog_sentinel", params: {subject: node, count: 3}},
+      {kind: "catalog_change_held", params: {subject: node, count: 0}},
+      {kind: "catalog_change_held", params: {version: 4}},
+      {kind: "account_purge_held", params: {reason: "account_purge_held", id: tenant}},
+      {kind: "node_revoked", params: {reason: "authorized_kept", tenant_id: tenant, endpoint_id: endpoint}},
+      {kind: "periodic", params: {reason: "blob_gc_held", node_id: node}},
+      ...["ddns_injected", "ddns_too_many", "ddns_lookup_stale"].map((reason) => ({kind: "periodic", params: {reason, tenant_id: tenant, endpoint_id: endpoint, host_id: node}})),
+      ...PERIODIC_JOBS.map((job) => ({kind: "periodic", params: {reason: "job_failed", job}})),
+      ...["update_failed", "update_stale", "update_available"].flatMap((kind) => UPDATE_CLASSES.map((name) => ({kind, params: {key: name, class: name, version: 1}}))),
+      ...causes.map((reason) => ({kind: "host_firewall", params: {reason}})),
+    ];
+    for (const lang of ["en", "fa"]) {
+      const tree = catalogue(lang);
+      const there = has(tree);
+      const read = (key: string) => key.split(".").reduce<string | Tree | undefined>((at, part) => (typeof at === "object" ? at[part] : undefined), tree) as string;
+      const check = (alert: {kind: string; params: Record<string, unknown>}, given: boolean) => {
+        const words = alertText(alert as never, there);
+        const label = `${lang} ${alert.kind} ${JSON.stringify(alert.params)}`;
+        expect(words.titleKey, label).not.toBe("generic.title");
+        expect(there(words.titleKey) && there(words.textKey ?? ""), label).toBe(true);
+        for (const key of [words.subjectKey, words.causeKey]) if (key) expect(there(key), `${label} ${key}`).toBe(true);
+        for (const name of all(read(words.titleKey) + read(words.textKey!), /\{\s*([a-z]+)\s*[},]/g)) {
+          const value = name === "subject" ? words.subjectKey : name === "cause" ? words.causeKey : words.values[name as keyof typeof words.values];
+          expect(value, `${label} {${name}}`).toBeDefined();
+          if (given) expect(value, `${label} {${name}}`).not.toBe("");
+        }
+        return words;
+      };
+      for (const kind of kinds) check({kind, params: {}}, false);
+      for (const reason of reasons) expect(check({kind: "compiler", params: {reason}}, true).titleKey, reason).toBe(`compiler_${reason}.title`);
+      for (const reason of periodicReasons) expect(check({kind: "periodic", params: {reason}}, false).titleKey, reason).toBe(`periodic_${reason}.title`);
+      for (const alert of filled) check(alert, true);
+      for (const name of [...UPDATE_CLASSES, "other"]) expect(there(`update_classes.${name}`), `${lang} ${name}`).toBe(true);
+      for (const name of [...PERIODIC_JOBS, "other"]) expect(there(`periodic_jobs.${name}`), `${lang} ${name}`).toBe(true);
+      // The catalogue's alerts name a source or a filter by an opaque id only, so their words must send the reader to the page.
+      expect(alertText({kind: "catalog_change_held", params: {subject: node}}, there).titleKey, lang).toBe("catalog_change_held.title");
+      expect(alertText({kind: "catalog_change_held", params: {version: 4}}, there), lang).toMatchObject({titleKey: "catalog_services_held.title", values: {count: 4}});
+      expect(alertText({kind: "account_purge_held", params: {id: tenant}}, there).accountId, lang).toBe(tenant);
     }
   });
 

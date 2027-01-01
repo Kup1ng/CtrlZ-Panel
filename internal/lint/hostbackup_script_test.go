@@ -31,7 +31,7 @@ func TestHostBackupScriptVerbsReachDocker(t *testing.T) {
 	calls, stdin := filepath.Join(work, "calls"), filepath.Join(work, "stdin")
 	// The calls go to a file: several verbs send what docker prints to /dev/null.
 	stub := "#!/bin/sh\necho \"$*\" >> \"$STUB_CALLS\"\ncat >> \"$STUB_STDIN\"\n" +
-		"case \"$*\" in *'ps --services --status running') printf 'api\\npostgres\\nworker\\n' ;; inspect*) echo 'running 0' ;; esac\n" +
+		"case \"$*\" in *'config --services') printf 'api\\npostgres\\nworker\\n' ;; *'ps --services --status running'*) echo postgres ;; inspect*) echo 'running 0' ;; esac\n" +
 		"exit ${STUB_RC:-0}\n"
 	if err := os.WriteFile(filepath.Join(bin, "docker"), []byte(stub), 0o755); err != nil {
 		t.Fatal(err)
@@ -75,6 +75,7 @@ func TestHostBackupScriptVerbsReachDocker(t *testing.T) {
 		{[]string{"recover-start", "some-image", "/srv/data", "/srv/feed"}, []string{"run -d --pull never --name ctrlz-restore "}, "", true},
 		{[]string{"recover-state"}, []string{"inspect --format {{.State.Status}} {{.State.ExitCode}} ctrlz-restore"}, "", false},
 		{[]string{"recover-promoted"}, []string{"exec ctrlz-restore psql -U postgres -d postgres "}, "", false},
+		{[]string{"recover-last-commit"}, []string{"exec ctrlz-restore psql -U postgres -d postgres "}, "", true},
 		{[]string{"recover-stop"}, []string{"rm -f ctrlz-restore"}, "", false},
 		{[]string{"scratch-start", "some-image", "/srv/data"}, []string{"rm -f ctrlz-scratch", "run -d --pull never --name ctrlz-scratch ", "exec ctrlz-scratch pg_isready "}, "", false},
 		{[]string{"scratch-psql"}, []string{"exec -i ctrlz-scratch psql -U postgres -d ctrlz "}, statement, true},
@@ -82,7 +83,7 @@ func TestHostBackupScriptVerbsReachDocker(t *testing.T) {
 		{[]string{"scratch-stop", "ctrlz-rehearsal"}, []string{"rm -f ctrlz-rehearsal"}, "", false},
 		{[]string{"scratch-amcheck"}, []string{"exec ctrlz-scratch pg_amcheck -U postgres -d ctrlz "}, "", true},
 		{[]string{"pg-image"}, []string{base + " config --images postgres"}, "", false},
-		{[]string{"svc-stop"}, []string{base + " ps --services --status running", base + " stop api worker"}, "", false},
+		{[]string{"svc-stop"}, []string{base + " config --services", base + " stop api worker", base + " ps --services --status running --status restarting --status paused"}, "", true},
 		{[]string{"pg-stop"}, []string{base + " stop -t 120 postgres"}, "", true},
 		{[]string{"pg-up"}, []string{base + " up -d --no-deps --wait --wait-timeout 300 postgres"}, "", true},
 		{[]string{"set-passwords"}, []string{pg + "psql -U postgres -d postgres --no-psqlrc -X -q -v ON_ERROR_STOP=1 -f -"}, "ALTER ROLE ctrlz_tenant PASSWORD :'pw_tenant';", true},
@@ -154,6 +155,60 @@ func TestHostBackupScriptVerbsReachDocker(t *testing.T) {
 			if code, out, _, _ := run(c, "3"); code != 3 {
 				t.Errorf("%v: a docker that ends with 3 gives exit %d, %q", c.args, code, out)
 			}
+		}
+	}
+}
+
+// svcStopDocker is a stand-in docker with a state: one "service state" per line of STUB_STATE. `ps --services --status X` lists the
+// services in one of the asked states and no other, as Compose does, and `stop` ends every named one but STUB_STUCK.
+const svcStopDocker = `#!/bin/sh
+a="$*"
+case "$a" in
+*'config --services') cut -d' ' -f1 "$STUB_STATE" ;;
+*' ps --services'*)
+  want=$(echo "${a##* ps --services}" | sed 's/--status//g')
+  while read -r n s; do for w in $want; do if [ "$s" = "$w" ]; then echo "$n"; fi; done; done < "$STUB_STATE" ;;
+*' stop '*)
+  awk -v names=" ${a##* stop } " -v stuck="$STUB_STUCK" '{ if (index(names, " " $1 " ") && $1 != stuck) $2 = "exited"; print }' "$STUB_STATE" > "$STUB_STATE.new" && mv "$STUB_STATE.new" "$STUB_STATE" ;;
+esac
+`
+
+// svc-stop leaves no service but postgres running, restarting or paused, and fails when one stays (9.6 step 2, T407-backup-C3):
+// after it the restore moves the database, and whatever still runs would use the restored one before the replay. Mutations: the
+// stop list taken from `ps --status running` (the restarting and the paused one stay); the check after the stop removed, or
+// asking for "running" only (the stuck restarting service passes).
+func TestSvcStopStopsEveryServiceWhateverItsState(t *testing.T) {
+	sh, err := exec.LookPath("sh")
+	if err != nil {
+		t.Skip("no sh on PATH")
+	}
+	script := filepath.ToSlash(filepath.Join(repoRoot(t), "scripts", "host-backup.sh"))
+	bin, work := t.TempDir(), t.TempDir()
+	if err := os.WriteFile(filepath.Join(bin, "docker"), []byte(svcStopDocker), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	envFile, state := filepath.Join(work, "compose.env"), filepath.Join(work, "state")
+	if err := os.WriteFile(envFile, []byte("X=1\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	run := func(stuck string) (string, string, error) {
+		if err := os.WriteFile(state, []byte("api running\nworker restarting\nhub paused\nmigrate exited\npostgres running\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		cmd := exec.Command(sh, script, "svc-stop")
+		cmd.Env = append(os.Environ(), "PATH="+bin+string(os.PathListSeparator)+os.Getenv("PATH"), "CTRLZ_COMPOSE_ENV="+filepath.ToSlash(envFile),
+			"STUB_STATE="+filepath.ToSlash(state), "STUB_STUCK="+stuck)
+		out, err := cmd.CombinedOutput()
+		return string(out), strings.ReplaceAll(slurp(t, state), "\r\n", "\n"), err
+	}
+	out, after, err := run("")
+	if want := "api exited\nworker exited\nhub exited\nmigrate exited\npostgres running\n"; err != nil || after != want {
+		t.Errorf("svc-stop: %v, %q, the services are\n%swant\n%s", err, out, after, want)
+	}
+	for _, stuck := range []string{"api", "worker", "hub"} {
+		out, _, err := run(stuck)
+		if err == nil || !strings.Contains(out, "paused: "+stuck) {
+			t.Errorf("svc-stop with %s left: %v, %q; the step must fail and name it", stuck, err, out)
 		}
 	}
 }

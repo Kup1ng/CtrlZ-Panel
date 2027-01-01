@@ -732,7 +732,8 @@ func (r *upgradeRun) steps(ctx context.Context) int {
 			step{opsrec.StepFinish, r.stepFinish},
 		)
 	}
-	// Read before the loop sets any word: what an earlier process of this run did with the nodes.
+	// Read before the loop sets any word: what an earlier process of this run did with the backup and the nodes.
+	backupEarlier := r.st.StepDone(opsrec.StepBackup)
 	nodesEarlier := r.st.StepDone(opsrec.StepNodes)
 	// A run that was handed to the unit anew carries no other sign that an earlier process raised nodes already.
 	r.takenUp = r.takenUp || r.st.Steps[opsrec.StepNodes] != ""
@@ -742,6 +743,13 @@ func (r *upgradeRun) steps(ctx context.Context) int {
 		}
 		if ctx.Err() != nil {
 			return r.interrupted(s.name)
+		}
+		// Before the look at the nodes, which is to be the last thing before the panel moves. Once the link has moved there is nothing to
+		// renew: the database may be the new release's already.
+		if s.name == opsrec.StepHost && backupEarlier && r.st.SwitchedAt == "" && r.backupStale() {
+			if err := r.renewBackup(ctx); err != nil {
+				return r.failed(ctx, opsrec.StepBackup, err)
+			}
 		}
 		if s.name == opsrec.StepHost && nodesEarlier {
 			r.lookAtNodes(ctx)
@@ -785,10 +793,61 @@ func (r *upgradeRun) stepBackup(ctx context.Context) error {
 	if r.st.NodesOnly {
 		return nil
 	}
+	at := r.env.Now()
+	if err := r.makeBackup(ctx); err != nil {
+		return err
+	}
+	r.st.BackupAt = at.UTC().Format(opsrec.TimeLayout)
+	return nil
+}
+
+func (r *upgradeRun) makeBackup(ctx context.Context) error {
 	for _, k := range []opsrec.Kind{opsrec.KindBase, opsrec.KindClickHouse, opsrec.KindSecrets} {
 		if err := r.env.Backup(ctx, k); err != nil {
 			return &stepError{word: "no_backup", err: err}
 		}
+	}
+	return nil
+}
+
+// backupStale says the run's backup is too old, or of a time that can not be told, to stand for the way back of a panel that moves now. A
+// time ahead of the clock is one the clock can not vouch for.
+func (r *upgradeRun) backupStale() bool {
+	at, err := time.Parse(opsrec.TimeLayout, r.st.BackupAt)
+	if err != nil {
+		return true
+	}
+	age := r.env.Now().Sub(at)
+	return age < 0 || age > backupFreshFor
+}
+
+// renewBackup asks of a run that is taken up what was asked of it when it opened, for a run can wait days between its backup and the move
+// of the panel (T407-upgrade-S2): the three runs are made again, and the repository has to show that the WAL is archived again, which is
+// what reaches from the base to the second before the switch. BackupReady alone would not do: it says nothing of a disk that takes no new
+// base, and right after a boot it lags, so it is waited for and not asked once.
+//
+// The step stays ok and BackupAt stays old until all of it has passed, so a process that is cut in here does the whole of it again.
+func (r *upgradeRun) renewBackup(ctx context.Context) error {
+	env := r.env
+	env.say("upgrade: the backup of this run is more than %s old; it is made again before the panel moves", backupFreshFor)
+	r.st.StepAt = env.Now().UTC().Format(opsrec.TimeLayout)
+	_ = env.State.Write(r.st)
+	r.waitForAdmin(ctx)
+	at := env.Now()
+	if err := r.makeBackup(ctx); err != nil {
+		return err
+	}
+	err := env.BackupReady(ctx)
+	for until := env.Clock.Now().Add(backupReadyWait); err != nil && ctx.Err() == nil && env.Clock.Now().Before(until); {
+		env.Clock.Sleep(nodeReadEvery)
+		err = env.BackupReady(ctx)
+	}
+	if err != nil {
+		return &stepError{word: "no_backup", err: err}
+	}
+	r.st.BackupAt = at.UTC().Format(opsrec.TimeLayout)
+	if err := env.State.Write(r.st); err != nil {
+		return &stepError{word: "failed", err: errors.New("upgrade.json could not be written")}
 	}
 	return nil
 }

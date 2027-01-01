@@ -31,14 +31,15 @@ func isOtherToolFlag(name string) bool {
 	return false
 }
 
-// isNodeBundleFlag names the flags of `ctrlz-bundle`, the builder of the node and Xray bundles, whose code is in the node
+// isNodeBundleFlag names the flags of `ctrlz-bundle`, the builder of the node and Xray bundles, and `--serving` of
+// `ctrlz-node upgrade unbound`, whose code is in the node
 // repository and not here. Only the page that builds a release runs it.
 func isNodeBundleFlag(page, name string) bool {
 	if !strings.HasSuffix(page, "build-release.mdx") {
 		return false
 	}
 	switch name {
-	case "out", "version", "min-version", "created", "expires", "tag", "packaging", "node-bin", "verify-bin", "debs", "xray-bin", "licence", "notice":
+	case "out", "version", "min-version", "created", "expires", "tag", "packaging", "node-bin", "verify-bin", "debs", "xray-bin", "licence", "notice", "serving":
 		return true
 	}
 	return false

@@ -117,6 +117,10 @@ func printRestoreSummary(e Env, st restore.State) {
 		"on a new server the web server shows a certificate of its own until the hourly run: once the panel and admin names point here, `sudo sh /opt/ctrlz/current/scripts/domain-apply.sh --certs-only` serves the issued or uploaded one at once",
 		"the old data volume stays seven days: `ctrlz restore cleanup` removes it earlier",
 		"the nodes compile their state again; they serve their last image meanwhile")
+	// Said again at the end, where it is read: the old data volume is still there to compare with.
+	if warn := restore.ShortOfTarget(st.To, st.LastCommit); warn != "" {
+		todo = append([]string{warn}, todo...)
+	}
 	fmt.Fprintln(e.Stdout, "what a person must do:")
 	for _, t := range todo {
 		fmt.Fprintln(e.Stdout, "  - "+t)

@@ -11,7 +11,6 @@ import (
 
 	"github.com/Kup1ng/CtrlZ-Panel/internal/adminapi/gen"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/auth/audit"
-	"github.com/Kup1ng/CtrlZ-Panel/internal/catalog/rules"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/httpx"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/store"
 )
@@ -73,8 +72,9 @@ type rollbackNews struct {
 //
 // A failure is dropped once content of the kind has gone into use after the request was taken: for geoip the publish by which the hourly repair
 // brings a rolled-back month to the nodes, or a later month (a signing again keeps the time of the content it signs, so it drops nothing);
-// for filters a restore released since (the retry of one that crashed, or the one whose worker stopped before it wrote the answer), also
-// when a later build has replaced it. A daily build alone still holds the newer revisions, so it drops nothing.
+// for filters a restore of the pair released since (the one whose worker stopped before it wrote the answer, or one the admin asks of the
+// catalogue page), also when a later build has replaced it. A daily build, a restore of one source and the restore the worker owes after a
+// refused build may all still hold the revisions that were to go, so they drop nothing.
 func rollbacks(g opsTx, live []store.Bundle) (map[string]rollbackNews, error) {
 	asked, err := g.BundleRollbacksNewest()
 	if err != nil {
@@ -97,7 +97,7 @@ func rollbacks(g opsTx, live []store.Bundle) (map[string]rollbackNews, error) {
 			continue
 		}
 		if req.Kind == "filters" {
-			restored, err := g.CatalogReleasedSince(rules.TriggerRestore, *req.DoneAt)
+			restored, err := g.CatalogPairRestoredSince(*req.DoneAt)
 			if err != nil {
 				return nil, err
 			}

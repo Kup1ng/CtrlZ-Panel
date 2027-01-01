@@ -413,6 +413,80 @@ func TestStep2SetsTheModeOfTheReleaseDirectory(t *testing.T) {
 	}
 }
 
+// A repeat closes the directories inside the release and above it too, and a file that others could write becomes a new file, which a handle
+// they opened before does not reach. Chrony's mark and its directory, which no release carries, are closed with the rest. Mutations:
+// closeTree left out; a writable file only chmod'ed; the mark left as it was; ownDir widening a directory that is closed further.
+func TestARepeatClosesWhatOthersCouldWrite(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("file modes mean nothing here")
+	}
+	p := scratchPaths(t)
+	s := &installRun{env: InstallEnv{Paths: p, Out: &bytes.Buffer{}}, relDir: filepath.Join(p.Opt, "releases", "26.12.0")}
+	fresh := filepath.Join(p.Opt, "releases", ".unpack-1")
+	files := boundFiles()
+	files["scripts/host-compose.sh"] = "#!/bin/sh"
+	writeTree(t, fresh, files)
+	writeTree(t, s.relDir, files)
+	writeTree(t, s.relDir, map[string]string{ntsMarkInRelease: ""})
+	// The modes an unpack sets, whatever the umask of the test is.
+	for _, root := range []string{fresh, s.relDir} {
+		if err := filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
+			if err != nil || d.IsDir() {
+				return errors.Join(err, os.Chmod(p, 0o755))
+			}
+			return os.Chmod(p, 0o644)
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	at := func(name string) string { return filepath.Join(s.relDir, filepath.FromSlash(name)) }
+	open := map[string]os.FileMode{"scripts": 0o777, "scripts/host-compose.sh": 0o666, "deploy/chrony/nts-mark": 0o777, ntsMarkInRelease: 0o666}
+	for name, mode := range open {
+		if err := os.Chmod(at(name), mode); err != nil {
+			t.Fatal(err)
+		}
+	}
+	script, dir := stat(t, s.relDir, "scripts/host-compose.sh"), stat(t, s.relDir, "scripts")
+	if err := s.placeRelease(fresh, true); err != nil {
+		t.Fatal(err)
+	}
+	for name, want := range map[string]os.FileMode{"scripts": 0o755, "scripts/host-compose.sh": 0o644, "deploy/chrony/nts-mark": 0o755, ntsMarkInRelease: 0o644} {
+		if got := stat(t, s.relDir, name).Mode().Perm(); got != want {
+			t.Errorf("%s is %v, want %v", name, got, want)
+		}
+	}
+	if os.SameFile(script, stat(t, s.relDir, "scripts/host-compose.sh")) {
+		t.Error("a file that others could write is still the file they hold")
+	}
+	if !os.SameFile(dir, stat(t, s.relDir, "scripts")) {
+		t.Error("the directory became another directory")
+	}
+
+	// A link where deploy/chrony was leads no chmod out of the release. Mutation: the mark's parents not looked at.
+	outside := t.TempDir()
+	if err := errors.Join(os.Mkdir(filepath.Join(outside, "nts-mark"), 0o700), os.RemoveAll(at("deploy/chrony")), os.Symlink(outside, at("deploy/chrony"))); err != nil {
+		t.Fatal(err)
+	}
+	again := filepath.Join(p.Opt, "releases", ".unpack-2")
+	writeTree(t, again, files)
+	if err := closeTree(again, s.relDir); err != nil {
+		t.Fatal(err)
+	}
+	if got := stat(t, outside, "nts-mark").Mode().Perm(); got != 0o700 {
+		t.Errorf("a directory outside the release became %v", got)
+	}
+
+	above := filepath.Join(t.TempDir(), "opt")
+	for mode, want := range map[os.FileMode]os.FileMode{0o777: 0o755, 0o775: 0o755, 0o700: 0o700} {
+		if err := errors.Join(os.MkdirAll(above, 0o755), os.Chmod(above, mode), ownDir(above)); err != nil {
+			t.Fatal(err)
+		}
+		if got := stat(t, above, ".").Mode().Perm(); got != want {
+			t.Errorf("a directory above the release of %v became %v, want %v", mode, got, want)
+		}
+	}
+}
+
 func mustRemove(t *testing.T, p string) {
 	t.Helper()
 	if err := os.Remove(p); err != nil {

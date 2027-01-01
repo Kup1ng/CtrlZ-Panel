@@ -3,7 +3,11 @@
 [Unit]
 Description=Ctrl Z backup: a base backup of PostgreSQL
 # After the panel stack, so a run that Persistent= catches up right after a boot does not ask a PostgreSQL that is still starting.
-After=docker.service ctrlz-panel.service
+# And after the time service (time-sync.target, which chrony.service pulls in and is ordered before): retention judges ages by the clock
+# and a base is dated by it, so a run caught up at boot with a wrong hardware clock would age out or misdate copies. After= alone, as
+# systemd.special(7) asks of a user of the time: a panel with no time source still backs up. This does not wait for a synchronised clock;
+# the retention rules bound a wrong one.
+After=docker.service ctrlz-panel.service time-sync.target
 
 [Service]
 Type=oneshot

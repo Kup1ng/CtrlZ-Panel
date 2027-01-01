@@ -48,6 +48,8 @@ type RestoreDeps struct {
 	// PGData is the live data directory the cleanup sweeps look under; empty is restore.DefaultPGData. A test points it at a temporary directory so that the sweep of scratch
 	// data never reaches the real path of the machine that runs it (which the sweep may not read as an ordinary user).
 	PGData string
+	// PGUID is restore.Config.PGUID: 0 is the postgres user of the image. A test that is not root passes -1 to leave ownership alone.
+	PGUID int
 	// Release replaces the calls of `restore full --release` into the install tree (restore_release.go); nil fields are the real ones.
 	Release ReleaseDeps
 }
@@ -301,9 +303,20 @@ func restoreFull(ctx context.Context, e Env, d RestoreDeps, rf *restoreFlags) in
 	}
 	// --repo reads the catalog and the objects from DIR; the catalog writer of step 10 still writes the repository of this server (9.6 step 4).
 	serverRepo := bd.Paths.Repo
+	// A resume reads the backups from where its run did. Judged first: a command that is refused writes nothing into restore.json.
+	if rf.resume {
+		if st, lerr := restore.Load(restore.Path(bd.Paths.Ops)); lerr == nil && st.FinishedAt == "" && st.Repo != "" && filepath.Clean(rf.repo) != st.Repo {
+			fmt.Fprintf(e.Stderr, "ctrlz-host restore full: this restore reads the backups in %s: give --repo %s with --resume (a copy of the same backups put at that path serves). Nothing was changed\n", st.Repo, st.Repo)
+			return ExitUsage
+		}
+	}
 	if rf.repo != "" {
 		if fi, err := os.Stat(rf.repo); err != nil || !fi.IsDir() {
-			fmt.Fprintln(e.Stderr, "ctrlz-host restore full: --repo is not a directory")
+			again := ""
+			if rf.resume {
+				again = "; a resume is served by a copy of the same backups put at that path"
+			}
+			fmt.Fprintln(e.Stderr, "ctrlz-host restore full: --repo is not a directory"+again)
 			return ExitUsage
 		}
 		be.Paths.Repo, bd.Paths.Repo = rf.repo, rf.repo
@@ -337,7 +350,7 @@ func restoreFull(ctx context.Context, e Env, d RestoreDeps, rf *restoreFlags) in
 	if rf.resume {
 		if st, lerr := restore.Load(restore.Path(bd.Paths.Ops)); lerr == nil {
 			fl = st.Flags
-			if len(rf.flags) > 0 || rf.release != "" {
+			if len(rf.flags) > 0 || rf.release != "" || !rf.target.IsZero() {
 				fmt.Fprintln(e.Stdout, "--resume follows the flags that restore.json holds; the flags given now are ignored")
 			}
 			var aerr error
@@ -425,12 +438,28 @@ func restoreFull(ctx context.Context, e Env, d RestoreDeps, rf *restoreFlags) in
 		rh.Ask = func(diffs []string) (string, string, error) { return askAnswers(e, diffs) }
 	}
 	cfg := restore.Config{Repo: bd.Paths.Repo, Ops: bd.Paths.Ops, Host: host, Identities: ids, Now: e.Now,
-		OpenWriter: serverBe.CatalogWriter, ServerRepo: serverRepo, NewRunID: uuid.NewString, Last: formatLast(last), Out: e.Stdout, Release: rf.release}
+		OpenWriter: serverBe.CatalogWriter, ServerRepo: serverRepo, NewRunID: uuid.NewString, Last: formatLast(last), Out: e.Stdout, Release: rf.release, PGUID: d.PGUID}
+	if rf.repo != "" && rf.repo != filepath.Clean(serverRepo) {
+		cfg.From = rf.repo
+	}
 	started := e.Now()
 	in := restore.Inputs{Lines: lines, To: target, Exists: func(l catalog.Line) bool {
 		_, err := os.Lstat(filepath.Join(bd.Paths.Repo, filepath.FromSlash(catalog.ObjectPath(l))))
 		return err == nil
 	}}
+	// What the recovery reads when that is less than the server's repository will hold after the drain, or "".
+	limit := recoveryLimit(rf.repo, serverRepo, last)
+	// The drain of step 3 writes lines after rep was read, and recovery needs them (restore.Config.Reread).
+	cfg.Reread = func(ctx context.Context) ([]catalog.Line, error) {
+		chain, err := be.ReadGrown(ctx, keys, last, rep.Chain)
+		if err != nil {
+			return nil, err
+		}
+		if limit != "" && in.To.IsZero() && !in.Point {
+			sayNotReplayed(e.Stdout, serverRepo, chain.Lines)
+		}
+		return chain.Lines, nil
+	}
 
 	if rf.resume {
 		st, err := restore.Load(restore.Path(bd.Paths.Ops))
@@ -444,12 +473,17 @@ func restoreFull(ctx context.Context, e Env, d RestoreDeps, rf *restoreFlags) in
 			shareRestoredRepo(ctx, e, serverRepo)
 			return resumeFinished(ctx, e, cfg, serverBe)
 		}
+		// The recorded target and no other: a --to given now would turn an open restore to the end of the WAL into a timed one that
+		// nobody confirmed.
+		in.To = time.Time{}
 		if st.To != "" {
 			if in.To, err = time.Parse(catalog.TimeLayout, st.To); err != nil {
 				fmt.Fprintln(e.Stderr, "ctrlz-host restore full: restore.json holds a bad time")
 				return ExitFailed
 			}
 		}
+		in.Point = st.Point
+		in.Resume = st.Recorded()
 		p, err := restore.Choose(in)
 		if err != nil {
 			fmt.Fprintf(e.Stderr, "ctrlz-host restore full: %v\n", err)
@@ -546,7 +580,14 @@ func restoreFull(ctx context.Context, e Env, d RestoreDeps, rf *restoreFlags) in
 		fmt.Fprintln(e.Stderr, "ctrlz-host restore full: nothing was changed")
 		return ExitFailed
 	}
-	want := planConfirm(p)
+	want := planConfirm(p, e.Now())
+	if warn := clockWarning(p, e.Now()); warn != "" {
+		fmt.Fprintln(e.Stdout, warn)
+	}
+	// Before the confirmation: "the end of the WAL" is then the end of what is read, and the server may have written past it.
+	if limit != "" && p.Target.IsZero() {
+		sayRecoveryLimit(e.Stdout, limit, serverRepo, p.To)
+	}
 	if rf.confirm != want {
 		fmt.Fprintf(e.Stderr, "ctrlz-host restore full: nothing was changed. To go on, run it again with --confirm %s\n", want)
 		return ExitUsage
@@ -559,24 +600,60 @@ func restoreFull(ctx context.Context, e Env, d RestoreDeps, rf *restoreFlags) in
 }
 
 // planConfirm is the text the operator types back: the point the restore goes to, so a command pasted from another day does not run.
-func planConfirm(p restore.Plan) string {
+// When the chain has lines dated after this server's clock it names the newest of them too, so that going on is a decision about both
+// times. A clock that once ran ahead leaves such lines for as long as they are kept, and refusing them outright would refuse every
+// restore until that date (T407-backup-S4).
+func planConfirm(p restore.Plan, now time.Time) string {
+	want := p.Target.UTC().Format(catalog.TimeLayout)
 	if p.Target.IsZero() {
-		return "end-of-wal-" + p.To.UTC().Format(catalog.TimeLayout)
+		want = "end-of-wal-" + p.To.UTC().Format(catalog.TimeLayout)
 	}
-	return p.Target.UTC().Format(catalog.TimeLayout)
+	if linesAhead(p, now) {
+		want += ",lines-up-to-" + p.Newest.UTC().Format(catalog.TimeLayout)
+	}
+	return want
+}
+
+// linesAhead says that the chain holds a line dated later than this server's clock.
+func linesAhead(p restore.Plan, now time.Time) bool {
+	return !p.Newest.IsZero() && now.Before(p.Newest)
+}
+
+// clockWarning shows both times before the operator types the confirmation that accepts them, or "".
+func clockWarning(p restore.Plan, now time.Time) string {
+	if !linesAhead(p, now) {
+		return ""
+	}
+	return fmt.Sprintf("the clock of this server says %s and the newest catalog line is of %s. If the clock is wrong now, set it and start again. If it is right, that line was written while the clock ran ahead: the confirmation below names both the point and that time, and a restore line written now is dated before it",
+		now.UTC().Format(catalog.TimeLayout), p.Newest.UTC().Format(catalog.TimeLayout))
 }
 
 func printPlan(e Env, p restore.Plan, flags []string) {
 	fmt.Fprintf(e.Stdout, "timeline %d, base %s (line %d)\n", p.Timeline, p.Base.Name, p.Base.N)
 	fmt.Fprintf(e.Stdout, "window %s to %s; newest catalog line %s\n", p.From.UTC().Format(catalog.TimeLayout), p.To.UTC().Format(catalog.TimeLayout), p.Newest.UTC().Format(catalog.TimeLayout))
-	if p.Target.IsZero() {
+	switch {
+	case p.Point:
+		// Said before the confirmation: this is one state and not a second of a window.
+		fmt.Fprintf(e.Stdout, "point restore: the state at the end of the base, %s, because the WAL after it cannot be replayed to a time (it is not in this repository, or a wrong clock dated it); nothing later comes back except what the facts bring\n", p.Target.UTC().Format(catalog.TimeLayout))
+	case p.Target.IsZero():
 		fmt.Fprintln(e.Stdout, "restores to the end of the WAL")
-	} else {
+	default:
 		fmt.Fprintf(e.Stdout, "restores to %s; what happened after it is lost, except what the facts bring back\n", p.Target.UTC().Format(catalog.TimeLayout))
+	}
+	if !p.Point && !p.SetBackTo.IsZero() {
+		sayClockSetBack(e, p.SetBackFrom, p.SetBackTo)
+		fmt.Fprintln(e.Stdout, "check what comes back against what you expect")
 	}
 	for _, f := range flags {
 		fmt.Fprintln(e.Stdout, "flag: "+f)
 	}
+}
+
+// sayClockSetBack tells that the clock went back. The times a wrong clock wrote are left out where the dates show when it had jumped
+// ahead, which they cannot always do: a server that stood still while its clock was wrong hides it (restore.ClockSetBack).
+func sayClockSetBack(e Env, from, to time.Time) {
+	fmt.Fprintf(e.Stdout, "note: the clock of this server was set back from %s to %s. A time that the wrong clock touched may restore less than asked if the server stood still while the clock was wrong\n",
+		from.UTC().Format(catalog.TimeLayout), to.UTC().Format(catalog.TimeLayout))
 }
 
 // sayRelease prints the release the restore runs under, with the plan (9.6 step 1: "print the window, the base, the data loss and the release").
@@ -597,7 +674,7 @@ func serverEnv(be *backup.Env, serverRepo string) *backup.Env {
 }
 
 // finishRestore runs the steps and then the record. be is the Env of the server's own repository, so the base after the restore and its line are
-// written there; repo is the --repo DIR the command read from, which restore.json does not hold, so a resume must be given it again.
+// written there; repo is the --repo DIR the command read from, which a resume must be given again.
 func finishRestore(ctx context.Context, e Env, cfg restore.Config, p restore.Plan, lines []catalog.Line, be *backup.Env, started time.Time, repo string) int {
 	err := cfg.Run(ctx, p, lines)
 	// Whatever the run's result: one that failed after it made a new repository would leave the off-site copy shut out until someone
@@ -608,7 +685,7 @@ func finishRestore(ctx context.Context, e Env, cfg restore.Config, p restore.Pla
 		fmt.Fprintf(e.Stderr, "ctrlz-host restore full: %v\n", err)
 		sayRestoreStopped(e, cfg.Ops, err)
 		if repo != "" {
-			fmt.Fprintln(e.Stderr, "give the same --repo DIR to --resume: restore.json does not keep it (the --last anchor it does)")
+			fmt.Fprintf(e.Stderr, "give --repo %s again with --resume (the --last anchor is kept and need not be given)\n", repo)
 		}
 		return ExitFailed
 	}

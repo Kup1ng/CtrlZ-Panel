@@ -147,7 +147,7 @@ func writeGoodLab(t *testing.T) (string, []string) {
 	}
 	put(fileExpectPorts, plan.String())
 
-	put(fileHostFilter, "before\t0\t0\nrule\t1\t640\nremoved\t0\t420\n")
+	put(fileHostFilter, "before\t0\t0\nnode\tnew\t0\nrule\t1\t640\nfound\t1\t0\nremoved\t0\t420\nharmless\t0\t420\n")
 	put(fileLinuxDoT, "install\tok\nresolvectl\tok\nverify\tok\nuninstall\tok\n")
 	imp := ""
 	for i, k := range importedKinds {

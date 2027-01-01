@@ -251,7 +251,7 @@ func fcTestEvidence() map[string]string {
 		"night_node1_dns_memory_before=50000000\nnight_node2_dns_memory_before=50000000\nnight_node1_dns_memory_after=60000000\n"+
 		"night_node2_dns_memory_after=60000000\nworker_memory_peak=140000000\nnode1_dns_memory=70000000\nnode1_catalog_bytes=2600000\n"+
 		"node2_dns_memory=70000000\nnode2_catalog_bytes=2600000\npanel_ctrlz_bytes=900000000\npanel_free_bytes=39000000000\nalerts_exit=0\n")
-	e["adopt/numbers/alerts.txt"] = "backup_no_offsite|warning|1\ncatalog_filter_unavailable|warning|31\ncompiler|warning|1\n" +
+	e["adopt/numbers/alerts.txt"] = "backup_no_offsite|warning|1\ncatalog_filter_unavailable|warning|31\ncatalog_restored|critical|1\ncompiler|warning|1\n" +
 		"zone_ca_reissued|warning|1\ncatalog_missing\n"
 	e["adopt/run/dns.tsv"] = fcTestDNS(nil)
 	return e
@@ -353,6 +353,7 @@ func TestFirstCatJudgeTurnsRedForEachBrokenPromise(t *testing.T) {
 		{"no row from before the aside", "adopt/aside/rollout.tsv", "3299|node1|1|3298|12|f\n3299|node2|1|3298|12|f\n", "", "was not read before the catalogue was set aside"},
 		{"a failover alert left open", "adopt/numbers/alerts.txt", "compiler|warning|1", "compiler|warning|1\nfailover_flapping|warning|1", "the alert failover_flapping is open"},
 		{"another alert of the compiler", "adopt/numbers/alerts.txt", "catalog_missing", "catalog_missing\ncatalog_invalid", "want no compiler alert but catalog_missing"},
+		{"no alert after the last restore", "adopt/numbers/alerts.txt", "catalog_restored|critical|1\n", "", "catalog_restored is not open"},
 		{"the alerts not read at the end", facts("numbers"), "alerts_exit=0", "alerts_exit=1", "numbers: alerts_exit"},
 		{"a held base not counted", facts("held-base"), "end_held=1", "end_held=0", "held after and 0 before"},
 		{"a held base touched a node", facts("held-base"), "end_node1_tables=none", "end_node1_tables=t9", "held-base: node1_tables changed"},

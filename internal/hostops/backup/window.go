@@ -1,65 +1,35 @@
 package backup
 
 import (
-	"sort"
 	"time"
 
 	"github.com/Kup1ng/CtrlZ-Panel/internal/hostops/catalog"
+	"github.com/Kup1ng/CtrlZ-Panel/internal/hostops/restore"
 )
 
-// Window is the span of one timeline in which any second can be restored: from the end of a base that has an object to the newest
-// WAL line after it with no gap in between (9.4, `ctrlz backup status`).
-type Window struct {
-	Timeline int
-	From, To time.Time
+// Window is a span of one timeline that a restore can be given, or a single point of it (restore.Span).
+type Window = restore.Span
+
+// Windows computes what `ctrlz backup status`, the Backup page, the alerts and the rehearsal call restorable: exactly what step 1 of a
+// restore accepts, so a window is never longer than the WAL that is really there, and a Friday base whose later WAL retention removed is
+// a point (T407-backup-C4). exists says whether an object is still in the repository.
+func Windows(lines []catalog.Line, exists func(catalog.Line) bool) []Window {
+	return restore.Spans(lines, exists)
 }
 
-// Windows computes the windows of a catalog. exists says whether an object is still in the repository: a line whose object has
-// aged is not a base to restore from. A gap line closes every window, and a base opens its timeline's window again; a WAL line
-// extends only an open one.
-func Windows(lines []catalog.Line, exists func(catalog.Line) bool) []Window {
-	type state struct {
-		from, to time.Time
-		open     bool
-		have     bool
-	}
-	st := map[int]*state{}
-	for _, l := range lines {
-		switch l.Kind {
-		case catalog.KindGap:
-			for _, s := range st {
-				s.open = false
-			}
-		case catalog.KindBase:
-			if !exists(l) {
-				continue
-			}
-			s := st[l.Timeline]
-			if s == nil {
-				s = &state{}
-				st[l.Timeline] = s
-			}
-			end := endOf(l)
-			if !s.open {
-				// A base after a gap starts a new span; the span before it is closed and no longer a window.
-				s.from, s.to, s.open, s.have = end, end, true, true
-			} else if end.Before(s.from) {
-				s.from = end
-			}
-		case catalog.KindWAL:
-			if s := st[l.Timeline]; s != nil && s.open && !catalog.IsHistory(l.Name) && l.At().After(s.to) {
-				s.to = l.At()
-			}
+// NewestWindow is the window that ends last among those that start at or before now, the one a restore to "now" uses, or false when
+// nothing can be restored. A window that starts after now is the end of a base that a clock running ahead dated; it is taken only when
+// there is no other, so it cannot hide the real window or the silence of WAL that stopped.
+func NewestWindow(ws []Window, now time.Time) (Window, bool) {
+	var best Window
+	found, bestAhead := false, false
+	for _, w := range ws {
+		ahead := w.From.After(now)
+		if !found || bestAhead && !ahead || bestAhead == ahead && w.To.After(best.To) {
+			best, found, bestAhead = w, true, ahead
 		}
 	}
-	var out []Window
-	for tl, s := range st {
-		if s.have {
-			out = append(out, Window{Timeline: tl, From: s.from, To: s.to})
-		}
-	}
-	sort.Slice(out, func(i, j int) bool { return out[i].Timeline < out[j].Timeline })
-	return out
+	return best, found
 }
 
 // LastGapWithoutBase reports the newest gap line that no base follows: the alert backup_gap (9.5).

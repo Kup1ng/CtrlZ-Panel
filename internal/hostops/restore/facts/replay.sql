@@ -14,7 +14,7 @@
 -- no release was in use (10.5), is asked for first and named only inside EXECUTE: PostgreSQL resolves the names of a plain statement before it
 -- reads a condition, so a guard in a WHERE protects nothing and the whole transaction would fail (internal/lint holds the rule).
 
-CREATE FUNCTION pg_temp.flag(k text) RETURNS boolean LANGUAGE sql STABLE AS $$ SELECT coalesce((SELECT v = '1' FROM pg_temp.p WHERE k = $1), false) $$;
+-- flag(), note(), release_stale_claims() and end_sessions() are in ends.sql, which stands before this text.
 -- A JSON array of CIDR texts as a cidr[]. The facts keep a list column as a JSON array, and casting its text ('["a"]') to an array type is
 -- a malformed array literal, so every list read from a facts row goes through here. Anything that is not a JSON array raises: for an API
 -- token the empty list means any address, so a list that was lost or mis-encoded must stop the restore and never widen a token. The caller
@@ -26,7 +26,6 @@ BEGIN
   END IF;
   RETURN coalesce((SELECT array_agg(e::cidr ORDER BY o) FROM jsonb_array_elements_text(j) WITH ORDINALITY a(e, o)), '{}'::cidr[]);
 END $$;
-CREATE FUNCTION pg_temp.note(rule text, n bigint, why text DEFAULT '') RETURNS void LANGUAGE sql AS $$ INSERT INTO pg_temp.rep VALUES ($1, $2, $3) $$;
 
 -- A random Endpoint identity (P3 8.1: 26 characters of base32 lower case; the token hash is 32 random bytes).
 CREATE FUNCTION pg_temp.rand_resolver() RETURNS text LANGUAGE sql AS $$
@@ -305,11 +304,17 @@ DELETE FROM ctrlz.authorized_ips a WHERE a.tenant_id IN (SELECT id FROM pg_temp.
 DELETE FROM ctrlz.endpoint_ddns_hosts d WHERE d.tenant_id IN (SELECT id FROM pg_temp.ft) AND NOT pg_temp.flag('undelete')
   AND NOT EXISTS (SELECT 1 FROM pg_temp.facts x WHERE x.t = 'endpoint_ddns_hosts' AND (x.r->>'tenant_id')::uuid = d.tenant_id AND (x.r->>'id')::uuid = d.id);
 
--- 3e. The level of a client that has one: the facts' / the stricter of the two.
-UPDATE ctrlz.clients c SET analytics_level = CASE WHEN pg_temp.flag('closing_only')
-    THEN (SELECT l FROM unnest(ARRAY[c.analytics_level, x.r->>'analytics_level']) l WHERE l IS NOT NULL ORDER BY array_position(ARRAY['none', 'some', 'full'], l) LIMIT 1)
-    ELSE x.r->>'analytics_level' END
-  FROM pg_temp.facts x WHERE x.t = 'clients' AND (x.r->>'tenant_id')::uuid = c.tenant_id AND (x.r->>'id')::uuid = c.id;
+-- 3e. The level of a client: the facts', a cleared one (NULL) included / the stricter of what the two states would record for the device.
+-- A client with no level of its own is recorded at its Endpoint's (3c has already made that one the stricter of the two), so where one side
+-- is NULL and the other is looser than the Endpoint, the Endpoint's is the stricter and the client is left with none of its own.
+UPDATE ctrlz.clients c SET analytics_level = CASE
+    WHEN NOT pg_temp.flag('closing_only') THEN x.r->>'analytics_level'
+    WHEN (c.analytics_level IS NULL) <> (x.r->>'analytics_level' IS NULL)
+         AND array_position(ARRAY['none', 'some', 'full'], coalesce(c.analytics_level, x.r->>'analytics_level')) > array_position(ARRAY['none', 'some', 'full'], e.analytics_level)
+      THEN NULL
+    ELSE (SELECT l FROM unnest(ARRAY[c.analytics_level, x.r->>'analytics_level']) l WHERE l IS NOT NULL ORDER BY array_position(ARRAY['none', 'some', 'full'], l) LIMIT 1) END
+  FROM pg_temp.facts x, ctrlz.endpoints e WHERE x.t = 'clients' AND x.r ? 'analytics_level' AND (x.r->>'tenant_id')::uuid = c.tenant_id AND (x.r->>'id')::uuid = c.id
+   AND e.tenant_id = c.tenant_id AND e.id = c.endpoint_id;
 
 -- 3f. The five lock columns of a profile: as the facts say / a lock is set, none is removed.
 UPDATE ctrlz.profiles p SET lock_state = x.r->>'lock_state', lock_message = x.r->>'lock_message', lock_password_hash = x.r->>'lock_password_hash',
@@ -318,16 +323,13 @@ UPDATE ctrlz.profiles p SET lock_state = x.r->>'lock_state', lock_message = x.r-
    AND (NOT pg_temp.flag('closing_only') OR (x.r->>'lock_state' = 'locked' AND p.lock_state = 'unlocked'));
 
 -- 4. IP claims (D148: pending_proof and grace no longer exist; the replay makes a claim `released`) ----------------------------------
--- A claim that the facts do not list (they list the ones that are not released) is released, and so is every claim of a restore with
--- --stale-facts or --closing-only that the facts list as active: the address may be another network's now. Released first, because live
--- claims may not overlap and the facts' own claims are put back after.
+-- A claim that the facts do not list (they list the ones that are not released) is released, and so is every active claim of a restore with
+-- --stale-facts or --closing-only (release_stale_claims, ends.sql). Released first, because live claims may not overlap and the facts' own
+-- claims are put back after.
 UPDATE ctrlz.ip_claims c SET state = 'released'
  WHERE c.state <> 'released'
-   AND (NOT EXISTS (SELECT 1 FROM pg_temp.facts x WHERE x.t = 'ip_claims' AND (x.r->>'tenant_id')::uuid = c.tenant_id AND (x.r->>'id')::uuid = c.id)
-        OR ((pg_temp.flag('stale') OR pg_temp.flag('closing_only')) AND c.state = 'active'
-            -- One that the facts hold as suspended is left for the update below to suspend: a released claim is proven again by its holder, which would
-            -- end the suspension.
-            AND NOT EXISTS (SELECT 1 FROM pg_temp.facts x WHERE x.t = 'ip_claims' AND (x.r->>'tenant_id')::uuid = c.tenant_id AND (x.r->>'id')::uuid = c.id AND x.r->>'state' = 'suspended')));
+   AND NOT EXISTS (SELECT 1 FROM pg_temp.facts x WHERE x.t = 'ip_claims' AND (x.r->>'tenant_id')::uuid = c.tenant_id AND (x.r->>'id')::uuid = c.id);
+DO $$ BEGIN PERFORM pg_temp.release_stale_claims(); END $$;
 SELECT pg_temp.note('claims_released', (SELECT count(*) FROM ctrlz.ip_claims WHERE state = 'released'));
 -- A suspension is written before anything is made active: after a restore to a timeline that a later restore left, one claim can be active here
 -- and suspended in the facts while another with its address is the reverse, and live claims may not overlap (ip_claims_no_overlap) at any row
@@ -349,6 +351,13 @@ UPDATE ctrlz.ip_claims c SET
    AND (c.state <> 'released' OR NOT (pg_temp.flag('closing_only') OR pg_temp.flag('stale')));
 
 -- 5. Invites, announcements, resets, counters (same in both modes) -----------------------------------------------------------------
+-- An invitation that the newest database does not have was deleted after the point, and only two things delete one: the purge of an erased
+-- account and the sweep of an old expired one. It goes again. Section 2 finds an erased person only through an account that the restored
+-- database has; a person who registered after the point has none there, and the invitation would come back open, with their number on the
+-- admin's page (T407-admin-S1). Not with --stale-facts: facts older than the restored rows say nothing about one made since.
+WITH d AS (DELETE FROM ctrlz.invites i WHERE NOT pg_temp.flag('stale')
+  AND NOT EXISTS (SELECT 1 FROM pg_temp.facts x WHERE x.t = 'invites' AND (x.r->>'id')::uuid = i.id) RETURNING 1)
+SELECT pg_temp.note('invites_removed', count(*)) FROM d;
 UPDATE ctrlz.invites i SET used_at = coalesce(i.used_at, (x.r->>'used_at')::timestamptz), revoked_at = coalesce(i.revoked_at, (x.r->>'revoked_at')::timestamptz)
   FROM pg_temp.facts x WHERE x.t = 'invites' AND (x.r->>'id')::uuid = i.id AND ((x.r->>'used_at') IS NOT NULL OR (x.r->>'revoked_at') IS NOT NULL);
 UPDATE ctrlz.announcements a SET cancelled_at = coalesce(a.cancelled_at, (x.r->>'cancelled_at')::timestamptz)
@@ -545,6 +554,11 @@ UPDATE ctrlz.setup_share_tokens t SET revoked_at = now() WHERE t.revoked_at IS N
   AND NOT EXISTS (SELECT 1 FROM pg_temp.facts x WHERE x.t = 'setup_share_tokens' AND (x.r->>'tenant_id')::uuid = t.tenant_id AND (x.r->>'id')::uuid = t.id);
 DELETE FROM ctrlz.profile_download_tokens t WHERE t.tenant_id IN (SELECT id FROM pg_temp.ft)
   AND NOT EXISTS (SELECT 1 FROM pg_temp.facts x WHERE x.t = 'profile_download_tokens' AND (x.r->>'tenant_id')::uuid = t.tenant_id AND (x.r->>'id')::uuid = t.id);
+-- A link that stays live keeps the greater use count of the two: an older count would let it be opened more often than it was meant to be.
+UPDATE ctrlz.setup_share_tokens t SET uses = greatest(t.uses, (x.r->>'uses')::int)
+  FROM pg_temp.facts x WHERE x.t = 'setup_share_tokens' AND x.r ? 'uses' AND (x.r->>'tenant_id')::uuid = t.tenant_id AND (x.r->>'id')::uuid = t.id;
+UPDATE ctrlz.profile_download_tokens t SET uses = greatest(t.uses, (x.r->>'uses')::int)
+  FROM pg_temp.facts x WHERE x.t = 'profile_download_tokens' AND x.r ? 'uses' AND (x.r->>'tenant_id')::uuid = t.tenant_id AND (x.r->>'id')::uuid = t.id;
 -- allowed_ips and expires_at of a live token: the facts' / the earlier end and the entries that both lists have (an empty list stands for all);
 -- a token with none left is revoked. A facts row without the key keeps the restored list (it is not an empty list, which would be any address).
 UPDATE ctrlz.api_tokens t SET
@@ -777,9 +791,15 @@ SELECT pg_temp.note('revisions_back', count(*)) FROM pg_temp.rev_back;
 -- The `remove` goes before the inserts: an `add` of the same name that the facts have would meet it under (target, key) and be lost with it.
 DELETE FROM ctrlz.catalog_overrides o WHERE o.target IN ('no_redirect', 'protected', 'infra_denylist') AND o.op = 'remove'
   AND NOT EXISTS (SELECT 1 FROM pg_temp.facts x WHERE x.t = 'catalog_overrides_lists' AND x.r->>'target' = o.target AND x.r->>'key' = o.key AND x.r->>'op' = 'remove');
+-- --closing-only opens nothing: a name taken off one of the three lists after the point stays on it (the insert below leaves the removal out)
+-- and is named for the operator. A removal that the point already had is in the restored rows and stays.
+SELECT pg_temp.note('list_removal_left_out', 1, s.target || ' ' || s.key || ': removed after the point, and kept on the list by --closing-only')
+  FROM (SELECT x.r->>'target' AS target, x.r->>'key' AS key FROM pg_temp.facts x WHERE x.t = 'catalog_overrides_lists' AND x.r->>'op' = 'remove') s
+ WHERE pg_temp.flag('closing_only') AND NOT EXISTS (SELECT 1 FROM ctrlz.catalog_overrides o WHERE o.target = s.target AND o.key = s.key AND o.op = 'remove');
 INSERT INTO ctrlz.catalog_overrides (id, target, key, op, value, note, created_by, created_at)
   SELECT (r).id, (r).target, (r).key, (r).op, (r).value, (r).note, (r).created_by, (r).created_at
-    FROM (SELECT jsonb_populate_record(NULL::ctrlz.catalog_overrides, x.r) AS r FROM pg_temp.facts x WHERE x.t IN ('catalog_overrides_lists', 'catalog_overrides_service', 'catalog_overrides_domains')) s
+    FROM (SELECT jsonb_populate_record(NULL::ctrlz.catalog_overrides, x.r) AS r FROM pg_temp.facts x WHERE x.t IN ('catalog_overrides_lists', 'catalog_overrides_service', 'catalog_overrides_domains')
+             AND NOT (pg_temp.flag('closing_only') AND x.t = 'catalog_overrides_lists' AND x.r->>'op' = 'remove')) s
   ON CONFLICT (target, key) DO UPDATE SET op = EXCLUDED.op, value = EXCLUDED.value WHERE ctrlz.catalog_overrides.target IN ('service', 'service_domain');
 INSERT INTO ctrlz.catalog_overrides (target, key, op, note)
   SELECT m.target, x.r->>'pattern', 'add', 'restore' FROM pg_temp.facts x JOIN (VALUES ('base_protected', 'protected'), ('base_infra_denylist', 'infra_denylist'), ('base_no_redirect', 'no_redirect')) m(f, target) ON m.f = x.t
@@ -843,13 +863,8 @@ SELECT pg_temp.note('purges', pg_temp.put('analytics_purges', 'analytics_purges'
 UPDATE ctrlz.analytics_purges p SET before_ts = greatest(p.before_ts, f.before_ts), redo_until = greatest(p.redo_until, f.redo_until)
   FROM pg_temp.purge_fold f
  WHERE p.masked_at IS NULL AND p.tenant_id = f.tenant_id AND p.endpoint_id IS NOT DISTINCT FROM f.endpoint_id AND p.scope = f.scope AND p.reason = f.reason;
--- Any of the above, or --to, or a flag: every session, refresh token, ticket and OTP of users and admins ends. A revocation stays (trigger
--- revocation_stays), so a session that was revoked after the point is not brought back by this either.
-UPDATE ctrlz.sessions SET revoked_at = now() WHERE revoked_at IS NULL;
-UPDATE ctrlz.refresh_tokens SET revoked_at = now() WHERE revoked_at IS NULL;
-UPDATE ctrlz.admin_sessions SET revoked_at = now() WHERE revoked_at IS NULL;
-UPDATE ctrlz.otp_challenges SET consumed_at = now() WHERE consumed_at IS NULL;
-DELETE FROM ctrlz.auth_tickets;
+-- Any of the above, or --to, or a flag: every session, refresh token, ticket and OTP of users and admins ends (ends.sql).
+DO $$ BEGIN PERFORM pg_temp.end_sessions(); END $$;
 
 -- 15. The generation of every user and admin that differed: the greater of the two plus 1, so no device marker or stamp of either state
 -- holds (AUTH 16.1b). The trigger credential_gen_bump is off for this statement alone.

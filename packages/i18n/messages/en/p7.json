@@ -775,6 +775,8 @@
     "readAt": "Read {when}",
     "window": "Recovery window",
     "windowRange": "{from} to {to}",
+    "windowPoint": "Only {when}",
+    "windowOlder": "This is the newest window. Older times that can still be restored, such as the weekly copies, are listed by the command for the backup state.",
     "completeSet": "Newest complete set",
     "offSite": "Off-site copy",
     "ackedAt": "Confirmed {when}",

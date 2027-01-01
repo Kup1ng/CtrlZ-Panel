@@ -31,6 +31,7 @@ type fakeStore struct {
 	applied []appliedCall
 	done    []uuid.UUID
 	alerts  []alertCall
+	settles int
 
 	deleting     []store.DeletingTenant
 	seqSet       []uuid.UUID
@@ -98,6 +99,9 @@ func (f *fakeStore) OpenPurges(context.Context, int) ([]store.PurgeRow, error) {
 func (f *fakeStore) MaskedPurges(context.Context, int) ([]store.PurgeRow, error) {
 	return append([]store.PurgeRow(nil), f.masked...), nil
 }
+func (f *fakeStore) DuePurges(context.Context, time.Time, int) ([]store.PurgeRow, error) {
+	return append([]store.PurgeRow(nil), f.masked...), nil
+}
 func (f *fakeStore) Access(_ context.Context, t uuid.UUID) (store.PurgeAccess, bool, error) {
 	a, ok := f.access[t]
 	return a, ok, nil
@@ -117,6 +121,10 @@ func (f *fakeStore) Mask(_ context.Context, _ uuid.UUID, id uuid.UUID, _ time.Ti
 }
 func (f *fakeStore) Done(_ context.Context, _ uuid.UUID, id uuid.UUID, _ time.Time) error {
 	f.done = append(f.done, id)
+	return nil
+}
+func (f *fakeStore) Settle(context.Context, time.Time, time.Time) error {
+	f.settles++
 	return nil
 }
 func (f *fakeStore) DeleteDone(context.Context, time.Time) (int, error) { return 0, nil }
@@ -570,7 +578,7 @@ func TestAMutationThatNeverEndsCostsItsTableAndNotTheNight(t *testing.T) {
 			st := &fakeStore{open: []store.PurgeRow{cleared, other}, maskOK: true, stale: []store.PurgeRow{late},
 				access: map[uuid.UUID]store.PurgeAccess{other.Tenant: {Retention: store.Retention{RawDays: 7, AggMonths: 12}}}}
 			ch := &fakeCH{stuck: map[string]bool{stuck: true}, disk: Disk{Free: 100 << 30, Total: 200 << 30},
-				parts: []Part{{Table: "agg_category", PartitionID: "12-202601", Bytes: 1 << 30, MinTime: night.AddDate(0, -11, 0), TTLEnd: night.AddDate(0, 0, 90)}}}
+				parts: []Part{{Table: "agg_category", PartitionID: "12-202601", Bytes: 1 << 30, MinTime: night.AddDate(0, -11, 0)}}}
 			j := newJanitor(t, st, ch)
 			j.stuckAfter = 20 * time.Millisecond
 			ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
@@ -653,18 +661,18 @@ func TestTheMaskPassRespectsTTLDiskAndBudget(t *testing.T) {
 	gib := uint64(1 << 30)
 	now := night
 	parts := []Part{
-		{Table: "agg_category", PartitionID: "12-202511", Bytes: 2 * gib, MinTime: now.AddDate(0, -13, 0), TTLEnd: now.AddDate(0, 0, 10)}, // drops by itself
-		{Table: "agg_category", PartitionID: "12-202601", Bytes: 2 * gib, MinTime: now.AddDate(0, -11, 0), TTLEnd: now.AddDate(0, 0, 90)}, // old, ordinary
-		{Table: "agg_geo", PartitionID: "90-20261102", Bytes: 2 * gib, MinTime: now.AddDate(0, -1, 0), TTLEnd: now.AddDate(0, 0, 60)},     // new, but a clear's
-		{Table: "agg_counts", PartitionID: "12-202612", Bytes: 30 * gib, MinTime: now.AddDate(0, -3, 0), TTLEnd: now.AddDate(0, 0, 200)},  // over the budget
-		{Table: "agg_reason", PartitionID: "bad id; DROP", Bytes: gib, MinTime: now.AddDate(0, -2, 0), TTLEnd: now.AddDate(0, 0, 200)},    // not a partition id
-		{Table: "dns_raw", PartitionID: "7-20261101", Bytes: gib, MinTime: now.AddDate(0, -2, 0), TTLEnd: now.AddDate(0, 0, 200)},         // not an aggregate
+		{Table: "agg_category", PartitionID: "12-202511", Bytes: 2 * gib, MinTime: now.AddDate(0, -13, 0)}, // drops by itself
+		{Table: "agg_category", PartitionID: "12-202601", Bytes: 2 * gib, MinTime: now.AddDate(0, -11, 0)}, // old, ordinary
+		{Table: "agg_geo", PartitionID: "90-20261102", Bytes: 2 * gib, MinTime: now.AddDate(0, -1, 0)},     // new, but a clear's
+		{Table: "agg_counts", PartitionID: "12-202612", Bytes: 30 * gib, MinTime: now.AddDate(0, -3, 0)},   // over the budget
+		{Table: "agg_reason", PartitionID: "bad id; DROP", Bytes: gib, MinTime: now.AddDate(0, -2, 0)},     // not a partition id
+		{Table: "dns_raw", PartitionID: "7-20261101", Bytes: gib, MinTime: now.AddDate(0, -2, 0)},          // not an aggregate
 	}
 	clr := store.PurgeRow{Tenant: uuid.New(), ID: uuid.New(), Scope: "all", Reason: store.PurgeReasonClear, BeforeTS: now.AddDate(0, 0, -1), RaisedAt: now.AddDate(0, 0, -1)}
 	st := &fakeStore{masked: []store.PurgeRow{{Tenant: clr.Tenant, ID: clr.ID, Reason: clr.Reason, BeforeTS: clr.BeforeTS, MaskedAt: clr.BeforeTS}}}
 	ch := &fakeCH{parts: parts, disk: Disk{Free: 100 * gib, Total: 200 * gib}}
 	j := newJanitor(t, st, ch)
-	if err := j.maskPass(context.Background(), now, nil, st.masked, givenUp{}); err != nil {
+	if _, err := j.maskPass(context.Background(), now, nil, st.masked, givenUp{}); err != nil {
 		t.Fatal(err)
 	}
 	var alters []string
@@ -685,7 +693,7 @@ func TestTheMaskPassRespectsTTLDiskAndBudget(t *testing.T) {
 
 	// A disk that would be under 20 percent free with the copy takes none.
 	ch = &fakeCH{parts: parts, disk: Disk{Free: 41 * gib, Total: 200 * gib}}
-	if err := newJanitor(t, st, ch).maskPass(context.Background(), now, nil, nil, givenUp{}); err != nil {
+	if _, err := newJanitor(t, st, ch).maskPass(context.Background(), now, nil, nil, givenUp{}); err != nil {
 		t.Fatal(err)
 	}
 	if len(ch.execs) != 0 {
@@ -705,8 +713,8 @@ func TestARewriteThatIsGivenUpStillCountsAgainstTheBudgetAndTheDisk(t *testing.T
 	gib := uint64(1 << 30)
 	two := func(bytes uint64) []Part {
 		return []Part{
-			{Table: "agg_counts", PartitionID: "12-202601", Bytes: bytes, MinTime: night.AddDate(0, -11, 0), TTLEnd: night.AddDate(0, 0, 90)},
-			{Table: "agg_category", PartitionID: "12-202602", Bytes: bytes, MinTime: night.AddDate(0, -10, 0), TTLEnd: night.AddDate(0, 0, 90)},
+			{Table: "agg_counts", PartitionID: "12-202601", Bytes: bytes, MinTime: night.AddDate(0, -11, 0)},
+			{Table: "agg_category", PartitionID: "12-202602", Bytes: bytes, MinTime: night.AddDate(0, -10, 0)},
 		}
 	}
 	alters := func(ch *fakeCH) (n int) {
@@ -719,7 +727,8 @@ func TestARewriteThatIsGivenUpStillCountsAgainstTheBudgetAndTheDisk(t *testing.T
 	}
 	pass := func(j *Janitor, at time.Time) error {
 		j.stuckAfter = 20 * time.Millisecond
-		return j.maskPass(context.Background(), at, nil, nil, givenUp{})
+		_, err := j.maskPass(context.Background(), at, nil, nil, givenUp{})
+		return err
 	}
 	for _, c := range []struct {
 		name        string
@@ -785,8 +794,8 @@ func TestARewriteWhoseAnswerIsLostStillCounts(t *testing.T) {
 		for _, refused := range []bool{false, true} {
 			t.Run(fmt.Sprintf("%s refused=%v", c.name, refused), func(t *testing.T) {
 				parts := []Part{
-					{Table: "agg_counts", PartitionID: "12-202601", Bytes: c.bytes, MinTime: night.AddDate(0, -11, 0), TTLEnd: night.AddDate(0, 0, 90)},
-					{Table: "agg_category", PartitionID: "12-202602", Bytes: c.bytes, MinTime: night.AddDate(0, -10, 0), TTLEnd: night.AddDate(0, 0, 90)},
+					{Table: "agg_counts", PartitionID: "12-202601", Bytes: c.bytes, MinTime: night.AddDate(0, -11, 0)},
+					{Table: "agg_category", PartitionID: "12-202602", Bytes: c.bytes, MinTime: night.AddDate(0, -10, 0)},
 				}
 				ch := &fakeCH{parts: parts, disk: Disk{Free: c.free, Total: 200 * gib}, stuck: map[string]bool{}}
 				want := 1
@@ -795,7 +804,7 @@ func TestARewriteWhoseAnswerIsLostStillCounts(t *testing.T) {
 				} else {
 					ch.lost, ch.hangs = map[string]bool{"agg_counts": true}, map[string]bool{"agg_counts": true}
 				}
-				if err := newJanitor(t, &fakeStore{}, ch).maskPass(context.Background(), night, nil, nil, givenUp{}); err == nil {
+				if _, err := newJanitor(t, &fakeStore{}, ch).maskPass(context.Background(), night, nil, nil, givenUp{}); err == nil {
 					t.Fatal("the pass ended without the failed statement")
 				}
 				if len(ch.execs) != want {
@@ -808,8 +817,8 @@ func TestARewriteWhoseAnswerIsLostStillCounts(t *testing.T) {
 
 func TestAPurgeIsDoneAfter31DaysWhenNoOlderMaskedPartIsLeft(t *testing.T) {
 	maskedAt := night.AddDate(0, 0, -32)
-	p := store.PurgeRow{Tenant: uuid.New(), ID: uuid.New(), Reason: store.PurgeReasonClear, MaskedAt: maskedAt}
-	young := store.PurgeRow{Tenant: uuid.New(), ID: uuid.New(), Reason: store.PurgeReasonClear, MaskedAt: night.AddDate(0, 0, -5)}
+	p := store.PurgeRow{Tenant: uuid.New(), ID: uuid.New(), Reason: store.PurgeReasonClear, MaskedAt: maskedAt, AppliedTS: maskedAt}
+	young := store.PurgeRow{Tenant: uuid.New(), ID: uuid.New(), Reason: store.PurgeReasonClear, MaskedAt: night.AddDate(0, 0, -5), AppliedTS: night.AddDate(0, 0, -5)}
 	st := &fakeStore{}
 	ch := &fakeCH{parts: []Part{{Table: "agg_geo", PartitionID: "90-1", MaskedModified: maskedAt.Add(time.Hour)}}} // newer than the purge
 	j := newJanitor(t, st, ch)

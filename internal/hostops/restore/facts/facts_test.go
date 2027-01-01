@@ -6,8 +6,10 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -282,5 +284,63 @@ func TestSetAuditSequenceNumberOnly(t *testing.T) {
 	got = ""
 	if err := SetAuditSequence(context.Background(), sc, 0); err != nil || got != "" {
 		t.Fatalf("a zero id ran a script: %q", got)
+	}
+}
+
+// The facts reach the database in bounded literals, whole and in order: one array of all of them passes PostgreSQL's limit on a large
+// system (jsonb, 256 MiB). Mutations: one literal; a row lost or repeated between two; the byte bound not applied.
+func TestTheFactsGoInBoundedStatements(t *testing.T) {
+	f := &Facts{Rows: map[string][]json.RawMessage{}}
+	for i := 0; i < 2*factsChunkRows+1; i++ {
+		f.Rows["tenants"] = append(f.Rows["tenants"], json.RawMessage(fmt.Sprintf(`{"id":%d}`, i)))
+	}
+	big := `{"id":"` + strings.Repeat("x", factsChunkBytes) + `"}`
+	f.Rows["clients"] = []json.RawMessage{json.RawMessage(big), json.RawMessage(big)}
+	s, err := BuildReplay(f, Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	statements := strings.Split(s, "INSERT INTO facts ")[1:]
+	for _, st := range statements {
+		open := strings.Index(st, "$f")
+		tag := st[open : open+strings.Index(st[open+1:], "$")+2]
+		body, _, ok := strings.Cut(st[open+len(tag):], tag)
+		if !ok {
+			t.Fatal("a literal is not closed by its tag")
+		}
+		var items []struct {
+			R json.RawMessage `json:"r"`
+		}
+		if err := json.Unmarshal([]byte(body), &items); err != nil || len(items) > factsChunkRows {
+			t.Fatalf("a literal of %d rows: %v", len(items), err)
+		}
+		if len(items) > 1 && len(body) > factsChunkBytes+64*factsChunkRows {
+			t.Fatalf("a literal of %d bytes with %d rows", len(body), len(items))
+		}
+		for _, it := range items {
+			got = append(got, string(it.R))
+		}
+	}
+	var want []string
+	for _, src := range Sources() {
+		for _, r := range f.Rows[src.Name] {
+			want = append(want, string(r))
+		}
+	}
+	if len(statements) < 5 || !slices.Equal(got, want) {
+		t.Fatalf("%d statements with %d rows, want every one of %d in order", len(statements), len(got), len(want))
+	}
+}
+
+// Step 2 refuses facts that step 8 could not read back, before anything is moved. Mutation: the size asked only when the file is read.
+func TestPinRefusesFactsOverTheLimit(t *testing.T) {
+	dir := t.TempDir()
+	f := &Facts{Schema: "1", Rows: map[string][]json.RawMessage{"tenants": {json.RawMessage(`{"id":"` + strings.Repeat("x", 100) + `"}`)}}}
+	if _, _, err := pin(dir, f, 100); err == nil {
+		t.Fatal("facts over the limit were pinned")
+	}
+	if left, _ := os.ReadDir(dir); len(left) != 0 {
+		t.Fatalf("a file was left: %v", left)
 	}
 }

@@ -1009,3 +1009,28 @@ func TestDDNSKeepsAnAddressAnotherHostOfTheEndpointStillResolvesTo(t *testing.T)
 		t.Error("B's row moved")
 	}
 }
+
+// A run that a clock running ahead recorded is not the newest good run of its kind: the backup watch would otherwise read every later
+// silence as on time until that date (p7-admin-ops 9.13 item 30). The rows are the panel's own, of no tenant.
+// Mutation: max(finished_at) over every ok row.
+func TestTheLastGoodRunOfAKindIsNotOneDatedAhead(t *testing.T) {
+	r := newRig(t)
+	r.env.Exec(t, `DELETE FROM ctrlz.ops_runs`)
+	row := func(kind, at string) {
+		r.env.Exec(t, `INSERT INTO ctrlz.ops_runs (kind, state, started_at, finished_at) VALUES ($1, 'ok', now() + $2::interval, now() + $2::interval)`, kind, at)
+	}
+	row("base", "-30 hours")
+	row("base", "60 days")
+	row("clickhouse", "60 days")
+	var got []store.OpsGood
+	err := r.env.Worker(t).WithGlobal(r.env.Ctx, store.TxOpts{}, func(g store.GlobalTx) (err error) {
+		got, err = g.OpsLastGood()
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 1 || got[0].Kind != "base" || time.Since(got[0].FinishedAt) < 29*time.Hour {
+		t.Fatalf("the last good runs: %+v", got)
+	}
+}

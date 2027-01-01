@@ -18,6 +18,8 @@ import (
 
 	"github.com/Kup1ng/CtrlZ-Panel/internal/hostcheck"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/hostlock"
+	"github.com/Kup1ng/CtrlZ-Panel/internal/hostops"
+	"github.com/Kup1ng/CtrlZ-Panel/internal/opsrec"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/trust"
 )
 
@@ -35,6 +37,8 @@ type box struct {
 	recreated   [][]string
 	recreateErr error
 	nodes       func() ([]trust.NodeRoot, error)
+	// opsDir, when set, is the ops directory the command reads upgrade.json from.
+	opsDir string
 	// notes answers the audit note of a key rotation (callRunner of unlockuser_linux_test.go); failNote makes it refuse.
 	notes    callRunner
 	failNote bool
@@ -64,6 +68,7 @@ func (b *box) env(withRecreate bool) Env {
 		b.notes.fail = len(b.notes.calls) + 1
 	}
 	e.Backup.Run = &b.notes
+	e.Backup.Paths.Ops = b.opsDir
 	if b.nodes != nil {
 		e.NodeRoots = func(context.Context) ([]trust.NodeRoot, error) { return b.nodes() }
 	}
@@ -700,5 +705,46 @@ func TestBackupPullAcceptsTakeTheLock(t *testing.T) {
 	}
 	if _, err := os.Lstat(filepath.Join(dir, "copy")); !os.IsNotExist(err) {
 		t.Errorf("an accept touched the copy without the lock: %v", err)
+	}
+}
+
+// An open run verifies both of its releases by the installed root: a root that drops a signer would leave it with none that verifies, so
+// `root install` is refused while the run is open and names the way out of that kind of run (T407-upgrade-S3). An ended run holds nothing.
+//
+// Mutations: no openUpgrade check in `root install`; the check after the trust directory is written; an ended run refused too.
+func TestRootInstallRefusesWhileAnUpgradeIsOpen(t *testing.T) {
+	for _, c := range []struct {
+		kind   opsrec.Kind
+		wayOut string
+	}{{opsrec.KindUpgrade, "sudo ctrlz upgrade FILE"}, {opsrec.KindRollback, "sudo ctrlz rollback"}} {
+		t.Run(string(c.kind), func(t *testing.T) {
+			rb := newRootBox(t)
+			rb.opsDir = t.TempDir()
+			file := rb.rotation(trust.RotateInput{})
+			store := hostops.UpgradeStateStore{Dir: rb.opsDir}
+			open := &hostops.UpgradeState{Kind: string(c.kind)}
+			if err := store.Write(open); err != nil {
+				t.Fatal(err)
+			}
+			before := read(t, filepath.Join(rb.trustDir, trust.RootFile))
+			if code := rb.run(true, "root", "install", "--yes", file); code != ExitNotReady {
+				t.Fatalf("exit %d: %s", code, rb.stderr.String())
+			}
+			for _, want := range []string{c.wayOut, "sudo ctrlz upgrade --abandon", "nothing was changed"} {
+				if !strings.Contains(rb.stderr.String(), want) {
+					t.Errorf("the refusal does not say %q: %q", want, rb.stderr.String())
+				}
+			}
+			if !bytes.Equal(before, read(t, filepath.Join(rb.trustDir, trust.RootFile))) || exists(filepath.Join(rb.trustDir, trust.RootsDir, "2.json")) || len(rb.recreated) != 0 {
+				t.Errorf("something was changed: recreated %v", rb.recreated)
+			}
+			open.Ended = true
+			if err := store.Write(open); err != nil {
+				t.Fatal(err)
+			}
+			if code := rb.run(true, "root", "install", "--yes", file); code != 0 || rb.installedVersion() != 2 {
+				t.Fatalf("after the run ended: exit %d: %s", code, rb.stderr.String())
+			}
+		})
 	}
 }

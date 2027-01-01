@@ -37,6 +37,12 @@ func runRoot(ctx context.Context, env Env, args []string) int {
 	}
 	file := fs.Arg(0)
 	return guarded(ctx, env, "root install", true, func() int {
+		// A run that is not finished holds two releases to the installed root: under one that drops a signer neither verifies, and the run
+		// can then not end and not go back, with the apps stopped if it was in its stack step (T407-upgrade-S3).
+		if err := env.openUpgrade(); err != nil {
+			fmt.Fprintf(env.Stderr, "ctrlz-host root install: %v\n", err)
+			return ExitNotReady
+		}
 		code, err := installRoot(ctx, env, file, yes)
 		if err != nil {
 			fmt.Fprintf(env.Stderr, "ctrlz-host root install: %v\n", err)

@@ -84,7 +84,7 @@ func (c *Catalog) runRequests(ctx context.Context) error {
 // handle runs one request and returns the code of a refusal ("" for done). An error is a failure of the machinery.
 func (c *Catalog) handle(ctx context.Context, req store.CatalogRequest) (string, error) {
 	// An owed restore comes before every request (6.5).
-	if _, _, err := c.runOwedRestore(ctx); err != nil {
+	if _, _, err := c.runOwedRestore(ctx, false); err != nil {
 		return "", err
 	}
 	switch req.Kind {

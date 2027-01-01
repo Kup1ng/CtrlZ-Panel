@@ -518,6 +518,11 @@ for (const {lang, dir} of LANGS) {
         await expect(steps).toContainText(N("runbook.move.steps.swap"));
         await expect(steps.getByTestId("runbook-host-filter").getByRole("listitem")).toHaveCount(5);
         await expect(steps.getByTestId("runbook-host-filter")).toContainText("sudo nft list ruleset");
+        // The words the page puts into a sentence are filled in, in both languages: the journal line that names a rule's chain, and
+        // the hooks the node does not judge. Catches: an argument of a message that the page does not give.
+        await expect(steps.getByTestId("runbook-host-filter")).toContainText("sudo journalctl -u ctrlz-agent | grep host_filter_");
+        await expect(steps.getByTestId("runbook-host-filter")).toContainText("host_filter_found");
+        await expect(steps).toContainText("postrouting, netdev egress");
         await page.getByRole("link", {name: N("runbook.back")}).click();
         await expect(page).toHaveURL(new RegExp(`/${lang}/nodes$`));
       });

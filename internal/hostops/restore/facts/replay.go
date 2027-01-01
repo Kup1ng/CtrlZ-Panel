@@ -12,19 +12,25 @@ import (
 	"strings"
 )
 
-// replayFS holds replay.sql: the rules of the table of 9.7, a constant baked in at build time.
+// replayFS holds replay.sql, the rules of the table of 9.7, and ends.sql, the part of them that a restore with no facts
+// runs too, with endsphone.sql that it alone runs; all three are constants baked in at build time.
 //
-//go:embed replay.sql
+//go:embed ends.sql endsphone.sql replay.sql
 var replayFS embed.FS
 
-// ReplaySQL returns the text of the replay, for the structural tests that read it (X8 pins its rules against restore.yaml). The file is part of the
-// binary, so a read that fails is a build that is wrong, and the text is then empty, which every caller refuses.
+// ReplaySQL returns the text of the replay, ends.sql and then replay.sql, for the script and for the structural tests that read it (X8 pins
+// its rules against restore.yaml). The files are part of the binary, so a read that fails is a build that is wrong, and the text is then
+// empty, which every caller refuses.
 func ReplaySQL() string {
+	ends, err := replayFS.ReadFile("ends.sql")
+	if err != nil {
+		return ""
+	}
 	b, err := replayFS.ReadFile("replay.sql")
 	if err != nil {
 		return ""
 	}
-	return string(b)
+	return string(ends) + "\n" + string(b)
 }
 
 // Options are the flags and the typed answers of a restore (9.6, 9.7).
@@ -67,8 +73,16 @@ func BuildReplay(f *Facts, o Options) (string, error) {
 	return setup + ReplaySQL() + "\n" + reportSQL + end, nil
 }
 
+// factsChunkRows and factsChunkBytes bound one literal of the facts. PostgreSQL refuses a jsonb array whose elements are over 256 MiB, and
+// the rows of some tables grow with what nodes report (clients), so the facts go in as many statements of one transaction. A single row
+// larger than the bytes goes alone.
+const (
+	factsChunkRows  = 5000
+	factsChunkBytes = 8 << 20
+)
+
 // buildSetup opens the transaction and makes what replay.sql reads. The only text from outside that reaches a script is the facts' JSON,
-// here, inside a literal whose closing tag is proved absent from it.
+// here, inside literals whose closing tag is proved absent from each.
 func buildSetup(f *Facts, o Options) (string, error) {
 	if !answerOK(o.MachinesAnswer) || !answerOK(o.DomainAnswer) {
 		return "", errors.New("facts: an answer is `facts` or `restored`")
@@ -80,29 +94,46 @@ func buildSetup(f *Facts, o Options) (string, error) {
 	if ReplaySQL() == "" {
 		return "", errors.New("facts: replay.sql is not in the binary")
 	}
-	var items []item
-	for _, s := range Sources() {
-		for _, r := range f.Rows[s.Name] {
-			items = append(items, item{s.Name, r})
-		}
-	}
-	payload, err := json.Marshal(items)
-	if err != nil {
-		return "", err
-	}
-	if items == nil {
-		payload = []byte("[]")
-	}
-	tag, err := freeTag(string(payload))
-	if err != nil {
-		return "", err
-	}
 	var b strings.Builder
 	b.WriteString("BEGIN;\n")
 	// The role's own limits (a timeout for a service role's transaction) do not apply to a restore, which is one long superuser transaction.
 	b.WriteString("SET LOCAL lock_timeout = '60s';\nSET LOCAL statement_timeout = 0;\nSET LOCAL transaction_timeout = 0;\nSET LOCAL idle_in_transaction_session_timeout = 0;\n")
 	b.WriteString("CREATE TEMP TABLE facts (t text NOT NULL, r jsonb NOT NULL) ON COMMIT DROP;\n")
-	b.WriteString("INSERT INTO facts SELECT x->>'t', x->'r' FROM jsonb_array_elements(" + tag + string(payload) + tag + "::jsonb) x;\n")
+	var items []item
+	size := 0
+	flush := func() error {
+		if len(items) == 0 {
+			return nil
+		}
+		payload, err := json.Marshal(items)
+		if err != nil {
+			return err
+		}
+		tag, err := freeTag(string(payload))
+		if err != nil {
+			return err
+		}
+		b.WriteString("INSERT INTO facts SELECT x->>'t', x->'r' FROM jsonb_array_elements(" + tag)
+		b.Write(payload)
+		b.WriteString(tag + "::jsonb) x;\n")
+		items, size = items[:0], 0
+		return nil
+	}
+	// The order of Sources() and of the reader is kept over the statements: replay.sql writes rows in the order they were read.
+	for _, s := range Sources() {
+		for _, r := range f.Rows[s.Name] {
+			if len(items) > 0 && (len(items) >= factsChunkRows || size+len(r) > factsChunkBytes) {
+				if err := flush(); err != nil {
+					return "", err
+				}
+			}
+			items = append(items, item{s.Name, r})
+			size += len(r)
+		}
+	}
+	if err := flush(); err != nil {
+		return "", err
+	}
 	b.WriteString("CREATE TEMP TABLE p (k text PRIMARY KEY, v text NOT NULL) ON COMMIT DROP;\n")
 	b.WriteString("INSERT INTO p VALUES ('closing_only', '" + b01(o.ClosingOnly) + "'), ('undelete', '" + b01(o.Undelete) + "'), ('stale', '" + b01(o.Stale) +
 		"'), ('machines_answer', '" + o.MachinesAnswer + "'), ('domain_answer', '" + o.DomainAnswer + "');\n")

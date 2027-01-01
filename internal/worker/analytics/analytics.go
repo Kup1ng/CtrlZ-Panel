@@ -29,7 +29,10 @@ type Store interface {
 	// Lease takes or renews the lease of a job for secs seconds.
 	Lease(ctx context.Context, name, holder string, secs int) (bool, error)
 	OpenPurges(ctx context.Context, limit int) ([]store.PurgeRow, error)
+	// MaskedPurges lists the masked Clears and account purges that are not done, the latest masked first.
 	MaskedPurges(ctx context.Context, limit int) ([]store.PurgeRow, error)
+	// DuePurges lists the masked purges whose 31 days began at or before cutoff.
+	DuePurges(ctx context.Context, cutoff time.Time, limit int) ([]store.PurgeRow, error)
 	// StalePurges lists the purges that have not caught up since before (the backlog of 7.3), whatever the night read.
 	StalePurges(ctx context.Context, before time.Time, limit int) ([]store.PurgeRow, error)
 	// Access reads the retention and floors of a tenant; ok is false for a tenant that is gone.
@@ -37,6 +40,9 @@ type Store interface {
 	JudgedFrom(ctx context.Context) ([]store.IngestJudged, error)
 	Applied(ctx context.Context, tenant, id uuid.UUID, applied, floor time.Time) error
 	Mask(ctx context.Context, tenant, id uuid.UUID, at, used time.Time) (bool, error)
+	// Settle records at, the first night that left nothing unrewritten (7.3), on every masked Clear and account purge that was masked at
+	// or before maskedBy and has no record yet; done counts from it.
+	Settle(ctx context.Context, maskedBy, at time.Time) error
 	Done(ctx context.Context, tenant, id uuid.UUID, at time.Time) error
 	DeleteDone(ctx context.Context, before time.Time) (int, error)
 	// Alert raises an alert of the kind once, until an admin acknowledges it.
@@ -63,9 +69,8 @@ type Part struct {
 	Table       string
 	PartitionID string
 	Bytes       uint64
-	// MinTime is the earliest time of the partition's rows; TTLEnd is when the last of them expires (zero: unknown).
+	// MinTime is the earliest time of the partition's rows (the server gives none for agg_domain, whose bucket is a Date).
 	MinTime time.Time
-	TTLEnd  time.Time
 	// MaskedModified is the oldest modification time among the partition's parts that hold a delete mask.
 	MaskedModified time.Time
 }

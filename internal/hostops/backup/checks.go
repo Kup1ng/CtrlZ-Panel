@@ -18,6 +18,8 @@ type Checks struct {
 	AuditAt      string `json:"audit_at,omitempty"`
 	AuditOK      *bool  `json:"audit_ok,omitempty"`
 	HeadUnsigned bool   `json:"head_unsigned,omitempty"`
+	// RetentionHeld says the last retention run held back because the clock and the catalog disagree (retention.go).
+	RetentionHeld bool `json:"retention_held,omitempty"`
 	// StatusAt and the like are the host's own pacing: when the status row, the secrets check and the head line were last written.
 	StatusAt string `json:"status_at,omitempty"`
 }

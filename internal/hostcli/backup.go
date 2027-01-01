@@ -325,6 +325,11 @@ func backupNightly(ctx context.Context, e Env) int {
 	// A failure from here on does not end the run: an earlier repository that does not read would otherwise hold back the weekly secrets set
 	// and the removal of the old data volume every night, while the live repository is healthy.
 	failed := false
+	if r.Held != "" {
+		// The clock and the catalog disagree: a failed run, and the status row raises the alert.
+		fmt.Fprintf(e.Stderr, "problem: retention held back: %s\n", r.Held)
+		failed = true
+	}
 	n, aerr := pull.AgeRetired(be.Paths.Repo, e.Now())
 	if aerr != nil {
 		fmt.Fprintf(e.Stderr, "ctrlz-host backup run nightly: aging the earlier repositories: %v\n", aerr)
@@ -390,7 +395,15 @@ func runBackupStatus(ctx context.Context, e Env, args []string) int {
 		fmt.Fprintln(e.Stdout, "no recovery window")
 	}
 	for _, w := range ws {
+		if w.Point {
+			// Only this second: a base whose later WAL is not here. The time is typed as it stands, and the restore says it is a point.
+			fmt.Fprintf(e.Stdout, "timeline %d: the point %s alone (restore full --to %s restores the end of that base)\n", w.Timeline, w.From.UTC().Format(catalog.TimeLayout), w.From.UTC().Format(catalog.TimeLayout))
+			continue
+		}
 		fmt.Fprintf(e.Stdout, "timeline %d: %s to %s\n", w.Timeline, w.From.UTC().Format(time.RFC3339), w.To.UTC().Format(time.RFC3339))
+	}
+	if from, to, ok := restore.ClockSetBack(chain.Lines, 0); ok {
+		sayClockSetBack(e, from, to)
 	}
 	if g, ok := backup.LastGapWithoutBase(chain.Lines); ok {
 		fmt.Fprintf(e.Stdout, "a gap since %s has no base after it\n", g.Time)

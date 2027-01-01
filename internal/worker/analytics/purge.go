@@ -108,12 +108,15 @@ func (j *Janitor) Night(ctx context.Context) error {
 	stuck := givenUp{}
 	failed := j.run(ctx, plans, stuck, &errs)
 
-	// Close what was removed. A purge that a Clear raised while it ran keeps its row (Mask compares before_ts).
+	// Close what was removed. A purge that a Clear raised while it ran keeps its row (Mask compares before_ts). masked_at is the instant
+	// the DELETE mutations had ended and not the night's start: the parts they rewrote are newer than that start, and donePass would
+	// take this purge's own rows for rows of a later one (T407-admin-C1).
+	ended := j.now()
 	for _, pl := range plans {
 		if failed[pl.p.ID] || ctx.Err() != nil {
 			continue
 		}
-		if err := j.close(ctx, now, pl); err != nil {
+		if err := j.close(ctx, now, ended, pl); err != nil {
 			errs = append(errs, err)
 		}
 	}
@@ -122,10 +125,24 @@ func (j *Janitor) Night(ctx context.Context) error {
 	if err != nil {
 		errs = append(errs, fmt.Errorf("read masked purges: %w", err))
 	}
-	if err := j.maskPass(ctx, now, open, masked, stuck); err != nil {
+	// Taken before the pass reads the parts: a purge masked after that read is not covered by what the pass finds.
+	read := j.now()
+	clean, err := j.maskPass(ctx, now, open, masked, stuck)
+	if err != nil {
 		errs = append(errs, err)
 	}
-	if err := j.donePass(ctx, now, masked); err != nil {
+	if clean {
+		// The rows are off the disk, or in partitions that their TTL drops within 31 days: the 31 days of these purges begin (7.3).
+		if err := j.st.Settle(ctx, read, j.now()); err != nil {
+			errs = append(errs, fmt.Errorf("record settled purges: %w", err))
+		}
+	}
+	at := j.now()
+	due, err := j.st.DuePurges(ctx, at.Add(-doneAfter), openPurgesRead)
+	if err != nil {
+		errs = append(errs, fmt.Errorf("read due purges: %w", err))
+	}
+	if err := j.donePass(ctx, at, due); err != nil {
 		errs = append(errs, err)
 	}
 	if _, err := j.st.DeleteDone(ctx, now.Add(-keepDone)); err != nil {
@@ -378,21 +395,22 @@ func deleteStatement(t reader.Table, conds []cond) (string, []any) {
 	return sb.String(), args
 }
 
-// close records the end of a purge's work for the night.
-func (j *Janitor) close(ctx context.Context, now time.Time, pl plan) error {
+// close records the end of a purge's work for the night that started at now and whose removal ended at ended.
+func (j *Janitor) close(ctx context.Context, now, ended time.Time, pl plan) error {
 	p := pl.p
 	if p.Reason != store.PurgeReasonRetention {
 		// Masked at the before_ts the pass used: if a Clear raised it meanwhile, the row stays open and the next night removes the rest.
-		_, err := j.st.Mask(ctx, p.Tenant, p.ID, now, p.BeforeTS)
+		_, err := j.st.Mask(ctx, p.Tenant, p.ID, ended, p.BeforeTS)
 		return err
 	}
+	// The night's start, not its end: the next pass works out from the floors of that instant what this one removed up to.
 	if err := j.st.Applied(ctx, p.Tenant, p.ID, now, pl.floor); err != nil {
 		return err
 	}
 	if !pl.gone && !p.RedoUntil.IsZero() && now.Before(p.RedoUntil) {
 		return nil
 	}
-	_, err := j.st.Mask(ctx, p.Tenant, p.ID, now, maxTime(p.BeforeTS, pl.floor))
+	_, err := j.st.Mask(ctx, p.Tenant, p.ID, ended, maxTime(p.BeforeTS, pl.floor))
 	return err
 }
 

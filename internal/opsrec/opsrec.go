@@ -130,6 +130,8 @@ type Status struct {
 	VerifyAt  string `json:"verify_at,omitempty"`
 	VerifyOK  *bool  `json:"verify_ok,omitempty"`
 	Conflicts int    `json:"conflicts,omitempty"`
+	// RetentionHeld says retention holds back because the clock of the host and the times of the catalog disagree (9.5).
+	RetentionHeld bool `json:"retention_held,omitempty"`
 	// AuditOK is whether the audit chain held at the last check, and HeadUnsigned whether a `head` was refused its signature (9.4).
 	AuditOK      *bool `json:"audit_ok,omitempty"`
 	HeadUnsigned bool  `json:"head_unsigned,omitempty"`

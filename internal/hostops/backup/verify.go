@@ -157,6 +157,19 @@ func (e *Env) readChain(keys []ed25519.PublicKey, last *catalog.Anchor) (*catalo
 	return catalog.Verify(files, keys, last)
 }
 
+// ReadGrown reads the catalog again under its lock for a run that added lines since it read first: the drain of a restore (9.6 step 3).
+// It refuses a chain that is not first, grown, so the second read is trusted no less than the first.
+func (e *Env) ReadGrown(ctx context.Context, keys []ed25519.PublicKey, last *catalog.Anchor, first *catalog.Chain) (*catalog.Chain, error) {
+	now, _, err := e.readAgain(ctx, keys, last, nil)
+	if err != nil {
+		return nil, err
+	}
+	if !continues(first, now) {
+		return nil, ErrCatalogChanged
+	}
+	return now, nil
+}
+
 // continues is true when next holds the newest line of first, which by the hashes of the chain means every line before it too. It does not
 // compare the oldest lines: retention may have taken an aged-out monthly file between the two reads.
 func continues(first, next *catalog.Chain) bool {

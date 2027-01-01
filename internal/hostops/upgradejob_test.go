@@ -601,3 +601,47 @@ func TestUpgradeUnitThatIsStopped(t *testing.T) {
 		t.Errorf("%+v, enabled %v\n%s", st, j.unit.enabled, j.out)
 	}
 }
+
+// A floor that can not be read after the failed release's migrate keeps the run open for the unit's next try: a database that is down for a
+// moment costs one try and the rollback then happens by itself, and one that stays down costs the tries of the run, not the way back at
+// the first look (T407-upgrade-C1).
+//
+// Mutations: automaticRollback ends the run on the unreadable floor (no rollback for the database that came back, and one try for the
+// one that did not); floorUnread ends the run.
+func TestTheUnitKeepsARunOpenWhileTheFloorCannotBeRead(t *testing.T) {
+	for _, c := range []struct {
+		name       string
+		unanswered int
+		link       string
+		rolledBack bool
+	}{
+		{"down once", 1, "26.11.0", true},
+		{"down for good", 1000, "26.12.0", false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			j := withUnitKit(newUpKit(t))
+			j.failScript = map[string]error{"apps@26.12.0": errors.New("verb failed")}
+			left, read := c.unanswered, j.env.PSQL
+			j.env.PSQL = func(ctx context.Context, q string) (string, error) {
+				// Only once the step has failed: the preflight reads the same row.
+				if strings.Contains(q, "min_code") && j.count("script apps 26.12.0@") > 0 && left > 0 {
+					left--
+					return "", errors.New("psql: connection refused")
+				}
+				return read(ctx, q)
+			}
+			j.handOver(UpgradeConfig{})
+			tries := j.playSystemd()
+			st := j.state0()
+			if !st.Ended || st.RolledBack != c.rolledBack || j.link() != c.link {
+				t.Fatalf("after %d tries: %+v, link %s\n%s", tries, st, j.link(), j.out)
+			}
+			if c.rolledBack && tries != 2 {
+				t.Errorf("%d tries for a database that was down once, want 2", tries)
+			}
+			if !c.rolledBack && (tries <= upgradeTries || st.Error != "interrupted") {
+				t.Errorf("%d tries and %q for a database that stayed down", tries, st.Error)
+			}
+		})
+	}
+}

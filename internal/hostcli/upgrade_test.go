@@ -63,7 +63,8 @@ func TestUpgradeAndRollbackAreGuardedCommands(t *testing.T) {
 	}
 }
 
-// The preflight reads the backup status: initialised, a wal line under ten minutes old, a base object. Mutation: dropping one test makes a row pass.
+// The preflight reads the backup status: initialised, a wal line under ten minutes old and not dated ahead, a base object. Mutation: dropping
+// one test makes a row pass.
 func TestBackupReady(t *testing.T) {
 	now := time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC)
 	at := func(d time.Duration) string { return now.Add(-d).Format(opsrec.TimeLayout) }
@@ -72,11 +73,12 @@ func TestBackupReady(t *testing.T) {
 		t.Fatalf("a good status: %v", err)
 	}
 	cases := map[string]func(*opsrec.Status){
-		"not initialised": func(s *opsrec.Status) { s.Initialised = false },
-		"no wal":          func(s *opsrec.Status) { delete(s.Newest, "wal") },
-		"old wal":         func(s *opsrec.Status) { s.Newest["wal"] = opsrec.Newest{At: at(11 * time.Minute)} },
-		"bad time":        func(s *opsrec.Status) { s.Newest["wal"] = opsrec.Newest{At: "yesterday"} },
-		"no base":         func(s *opsrec.Status) { delete(s.Newest, "base") },
+		"not initialised":  func(s *opsrec.Status) { s.Initialised = false },
+		"no wal":           func(s *opsrec.Status) { delete(s.Newest, "wal") },
+		"old wal":          func(s *opsrec.Status) { s.Newest["wal"] = opsrec.Newest{At: at(11 * time.Minute)} },
+		"bad time":         func(s *opsrec.Status) { s.Newest["wal"] = opsrec.Newest{At: "yesterday"} },
+		"a wal line ahead": func(s *opsrec.Status) { s.Newest["wal"] = opsrec.Newest{At: at(-time.Hour)} },
+		"no base":          func(s *opsrec.Status) { delete(s.Newest, "base") },
 	}
 	for name, mut := range cases {
 		st := opsrec.Status{Initialised: true, Newest: map[string]opsrec.Newest{"wal": good.Newest["wal"], "base": good.Newest["base"]}}

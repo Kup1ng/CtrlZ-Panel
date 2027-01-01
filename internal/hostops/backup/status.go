@@ -48,6 +48,7 @@ func (e *Env) BuildStatus(ctx context.Context, wal *WALReport) (opsrec.Status, e
 	chk := e.LoadChecks()
 	st.VerifyAt, st.VerifyOK = chk.VerifyAt, chk.VerifyOK
 	st.AuditOK, st.HeadUnsigned = chk.AuditOK, chk.HeadUnsigned
+	st.RetentionHeld = chk.RetentionHeld
 	if wal != nil {
 		st.Conflicts = len(wal.Conflicts) + len(wal.Oversize)
 		st.OldestWaitingAt = wal.OldestWaitingAt
@@ -130,11 +131,11 @@ func (e *Env) BuildStatus(ctx context.Context, wal *WALReport) (opsrec.Status, e
 func (e *Env) fillFromChain(st *opsrec.Status, chain *catalog.Chain) {
 	newest := map[string]opsrec.Newest{}
 	kinds := map[catalog.Kind]string{catalog.KindBase: "base", catalog.KindWAL: "wal", catalog.KindClickHouse: "clickhouse", catalog.KindSecrets: "secrets"}
+	// The newest of a kind is the one written last, not the one dated latest: a line that a clock running ahead dated would otherwise
+	// stand for the newest one until that date, and hide that nothing was written since (the upgrade asks the newest wal line's age).
 	for _, l := range chain.Lines {
 		if k, ok := kinds[l.Kind]; ok && !(l.Kind == catalog.KindWAL && catalog.IsHistory(l.Name)) {
-			if cur, have := newest[k]; !have || l.Time >= cur.At {
-				newest[k] = opsrec.Newest{At: l.Time, Size: l.Size}
-			}
+			newest[k] = opsrec.Newest{At: l.Time, Size: l.Size}
 		}
 	}
 	if len(newest) > 0 {
@@ -144,15 +145,7 @@ func (e *Env) fillFromChain(st *opsrec.Status, chain *catalog.Chain) {
 		_, err := os.Lstat(filepath.Join(e.Paths.Repo, filepath.FromSlash(catalog.ObjectPath(l))))
 		return err == nil
 	}
-	// The newest window is the one that ends last: that is the one a restore to "now" uses.
-	var best *Window
-	ws := Windows(chain.Lines, exists)
-	for i := range ws {
-		if best == nil || ws[i].To.After(best.To) {
-			best = &ws[i]
-		}
-	}
-	if best != nil {
+	if best, ok := NewestWindow(Windows(chain.Lines, exists), e.Now()); ok {
 		st.WindowFrom, st.WindowTo = tm(best.From), tm(best.To)
 	}
 	if g, ok := LastGapWithoutBase(chain.Lines); ok {

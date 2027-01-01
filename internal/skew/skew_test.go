@@ -42,9 +42,11 @@ import (
 // list is emptied at each recording and never becomes a free pass.
 var declared = map[string]declaration{
 	// A repeated install that replaced a file under a bind mount makes those containers again (p6-ops 9.3).
-	"verb:host-compose.sh remount": {why: "install step 5 asks only the script of the release it has just put in place, and a script without the verb gets the whole stack stopped and started instead (installRun.remount); no other command names it", seen: "ca676a76"},
+	"verb:host-backup.sh recover-last-commit": {why: "a script without the verb fails the call, and the restore then says nothing of the newest change that came back; nothing stops or waits on it (RealHost.lastCommit)", seen: "ca676a76"},
+	"verb:host-compose.sh remount":            {why: "install step 5 asks only the script of the release it has just put in place, and a script without the verb gets the whole stack stopped and started instead (installRun.remount); no other command names it", seen: "ca676a76"},
 	// The state of an upgrade that a systemd unit finishes (T-569, p7-admin-ops 10.11). UpgradeStateStore.Read ignores what it does not know, so the tool of
 	// N-1 reads the file of the newer one too.
+	"json:upgrade.json.backup_at":       {why: "empty is a time that can not be told, which counts as an old backup: a run that N-1 left open makes its backup again before the panel moves", seen: "11541bb2"},
 	"json:upgrade.json.started_by_unit": {why: "a run that release N-1 left open reads as a run of a terminal: the unit leaves it alone, and a person takes it up by typing the same command again, as before", seen: "11541bb2"},
 	"json:upgrade.json.tries":           {why: "no try is counted for a run the unit does not take up", seen: "11541bb2"},
 	"json:upgrade.json.boot_id":         {why: "an empty boot marks nothing, which is what N-1 did", seen: "11541bb2"},

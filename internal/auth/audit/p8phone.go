@@ -71,14 +71,17 @@ func (PhoneAdminCancel) tenantEvent()  {}
 func (PhoneAdminChange) tenantEvent()  {}
 
 // The administrator's rows. The end of the wait has none: the chain is written by the admin role alone, and the worker raises an alert.
+//
+// None of them carries a phone number, not even masked (T407-admin-S3): a row of this chain outlives the account, and seven of a
+// number's digits beside its ids would outlive the erasure with it. The number asked for stays in admin_phone_changes, which change_id
+// names and which goes with the tenant.
 type (
-	// UserPhoneChangeRequest records the request, with the number asked for masked.
+	// UserPhoneChangeRequest records the request.
 	UserPhoneChangeRequest struct {
-		Tenant    uuid.UUID   `json:"-"`
-		UserID    uuid.UUID   `json:"user_id"`
-		ChangeID  uuid.UUID   `json:"change_id"`
-		NewMasked Masked      `json:"new_masked"`
-		Reason    AdminReason `json:"reason"`
+		Tenant   uuid.UUID   `json:"-"`
+		UserID   uuid.UUID   `json:"user_id"`
+		ChangeID uuid.UUID   `json:"change_id"`
+		Reason   AdminReason `json:"reason"`
 	}
 	// UserPhoneChangeCancel records an administrator stopping it.
 	UserPhoneChangeCancel struct {

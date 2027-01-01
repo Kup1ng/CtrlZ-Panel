@@ -54,6 +54,10 @@ func (s *nightStore) MaskedPurges(context.Context, int) ([]store.PurgeRow, error
 	defer s.mu.Unlock()
 	return append([]store.PurgeRow(nil), s.masked...), nil
 }
+func (s *nightStore) DuePurges(context.Context, time.Time, int) ([]store.PurgeRow, error) {
+	return nil, nil
+}
+func (s *nightStore) Settle(context.Context, time.Time, time.Time) error { return nil }
 func (s *nightStore) StalePurges(context.Context, time.Time, int) ([]store.PurgeRow, error) {
 	return nil, nil
 }

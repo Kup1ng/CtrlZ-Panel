@@ -37,6 +37,9 @@ type inputsDoc struct {
 	// rows and nothing else (S2-r4-1, S2-r4-2). It is not an input of the build: equal and sameInputs ignore it. An owed restore leaves it empty, because
 	// it keeps its rows when it fails.
 	Swap []swapRec `json:"swap,omitempty"`
+	// Pair says the version is a restore of the whole pair by request: OPS's rollback (also when it pays an owed restore), or the catalogue page's
+	// restore with no source. The update pages drop the note of a failed filters rollback only for such a version (p6-ops 6.2 item 5). It is no input of the build either.
+	Pair bool `json:"pair,omitempty"`
 }
 
 // swapRec is one row change of a restore: the returning revision with the state it had, and the accepted one it replaced.
@@ -49,7 +52,7 @@ type swapRec struct {
 
 // withoutSwap is the document as the build inputs alone.
 func (d inputsDoc) withoutSwap() inputsDoc {
-	d.Swap = nil
+	d.Swap, d.Pair = nil, false
 	return d
 }
 

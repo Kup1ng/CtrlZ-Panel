@@ -65,7 +65,7 @@ func (s *Server) ChangeUserPhone(ctx context.Context, req gen.ChangeUserPhoneReq
 			return err
 		}
 		return s.auditTenant(tx, p.AdminID, audit.UserPhoneChangeRequest{
-			Tenant: tenant, UserID: user, ChangeID: change.ID, NewMasked: audit.MaskPhone(number), Reason: reason,
+			Tenant: tenant, UserID: user, ChangeID: change.ID, Reason: reason,
 		})
 	})
 	if err != nil {

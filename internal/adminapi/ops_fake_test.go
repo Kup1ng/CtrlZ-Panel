@@ -2,6 +2,7 @@ package adminapi
 
 import (
 	"context"
+	"encoding/json"
 	"slices"
 	"sync"
 	"time"
@@ -155,9 +156,13 @@ func (f *fakeOps) BundleRollbacksPending(kind string) (int, error) {
 	return n, nil
 }
 
-func (f *fakeOps) CatalogReleasedSince(trigger string, at time.Time) (bool, error) {
+func (f *fakeOps) CatalogPairRestoredSince(at time.Time) (bool, error) {
 	return slices.ContainsFunc(f.versions, func(v store.CatalogVersion) bool {
-		return v.Trigger == trigger && v.State != "failed" && v.ReleasedAt != nil && v.ReleasedAt.After(at)
+		var in struct {
+			Pair bool `json:"pair"`
+		}
+		_ = json.Unmarshal(v.Inputs, &in)
+		return v.Trigger == "restore" && in.Pair && v.State != "failed" && v.ReleasedAt != nil && v.ReleasedAt.After(at)
 	}), nil
 }
 

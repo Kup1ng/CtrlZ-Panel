@@ -4220,8 +4220,9 @@ export interface components {
             rollback_running?: boolean;
             /**
              * @description The answer of the newest `:rollback` of the class when it did not go back, or did not finish (p6-ops 6.2 item 5). Absent when none was
-             *     asked in the last 30 days, when it went back, while it waits or runs, or when newer content of the class has gone into use since. A
-             *     signing again of the same content is no newer content.
+             *     asked in the last 30 days, when it went back, or while it waits or runs. Also absent, for `geoip`, when newer content has gone into use
+             *     since (a signing again of the same content is no newer content), and for `filters` only when a restore of the pair was released since
+             *     and did not fail: a daily build does not clear it.
              */
             rollback_error?: string;
         };
@@ -5392,12 +5393,12 @@ export interface components {
             status_at?: string;
             /**
              * Format: date-time
-             * @description The oldest second that can be restored.
+             * @description The first second of the newest recovery window. Every second from it to window_to can be restored. Older windows and single points are listed by the host command.
              */
             window_from?: string;
             /**
              * Format: date-time
-             * @description The newest second that can be restored.
+             * @description The last second of the newest recovery window. It equals window_from when only that one second can be restored.
              */
             window_to?: string;
             objects: components["schemas"]["BackupObject"][];

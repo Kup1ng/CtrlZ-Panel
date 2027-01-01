@@ -117,6 +117,9 @@ type UpgradeState struct {
 	StackDown bool `json:"stack_down,omitempty"`
 	// StepAt is when the step or the rollback that is under way began, for the status line.
 	StepAt string `json:"step_at,omitempty"`
+	// BackupAt is when the runs of the backup step began, the last time they were made. A later process of the run judges from it whether
+	// that backup is still the way back of a panel that moves now.
+	BackupAt string `json:"backup_at,omitempty"`
 	// Unverified names the release the run leaves whose files a later try found not to match its manifest: nothing of its directory is
 	// run or started by the tool (10.11.4).
 	Unverified string `json:"unverified,omitempty"`

@@ -230,6 +230,8 @@ sudo ctrlz root install [--yes] FILE
 
 It checks the file against the installed root, refuses a root that lacks this server's `policy_key` or `catalog_key`, prints what each grant gains and loses, warns when the offline catalog key is dropped, and asks `[y/N]`. `--yes` skips the question. Then it writes the files and restarts the hub, the worker and the admin so they read the new root. Exit code 4 means the files are written and the services were not restarted: restart them before you go on. Exit code 32 means you answered no.
 
+While an upgrade or a rollback run is open, the command refuses with exit code 5 and changes nothing: both releases of that run are checked against the installed root. Finish the run first (`sudo ctrlz upgrade FILE`, or `sudo ctrlz rollback`). When the key cannot wait, give the run up with `sudo ctrlz upgrade --abandon`, after you have read what it leaves running in [Upgrade](/docs/tech/upgrade).
+
 Rotating the policy key uses this command in the middle. See [Rotating keys](/docs/tech/key-rotation).
 
 ## One extra key \{#keygen\}

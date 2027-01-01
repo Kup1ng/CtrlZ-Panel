@@ -224,6 +224,8 @@ Copy `panel-<release>.ctrlz`, `root.json` and the server files of `release-set` 
 
 A file of the kind `os_debs` updates the Ubuntu packages of the panel server and of the nodes. A server needs no internet to take it. It is not part of the panel file. Make one when you want to bring the security fixes of Ubuntu to your servers: run the gather step of [The packages](#packages) again on that day.
 
+Unbound is not part of this set: `pack` refuses a set that holds `unbound`, `libunbound8` or `dns-root-data`. It moves with the node bundle of a release, or between releases with [the Unbound bundle](#unbound).
+
 The folder of the set holds `apply-debs.sh` of the node source, `packages.txt` and the packages in `debs`. It holds nothing else: do not copy `held.txt`, because a server refuses a set with another file. `os-debs-set` and `os_debs` must not exist yet, or an old package stays in the set. In the panel folder, where `<node>` is the node folder:
 
 ```
@@ -263,3 +265,41 @@ Then open the page of a node in the admin app, and its Versions tab. On the card
 ```
 sudo ctrlz-node upgrade os <version>
 ```
+
+## The Unbound bundle \{#unbound\}
+
+A release moves Unbound with its node bundle. A fix of the resolver between two releases travels in an `unbound` bundle, which holds `unbound`, `libunbound8` and `dns-root-data`. Run the gather step of [The packages](#packages) again on that day: it puts them into `gather/unbound-debs`. In the panel folder, where `<node>` is the node folder:
+
+<Steps>
+
+1. Build the bundle. `unbound-set` and `unbound` must not exist yet.
+
+   ```
+   mkdir -p unbound-set/debs
+   cp <node>/packaging/install/apply-debs.sh unbound-set/
+   cp gather/unbound-debs/packages.txt unbound-set/
+   cp gather/unbound-debs/*.deb unbound-set/debs/
+   ./ctrlz-release build dir --kind unbound --from unbound-set --out unbound
+   ```
+
+   Sign `unbound.manifest.unsigned.json` on the offline machine with two root keys, as [Sign the release](/docs/tech/root-ceremony#sign-release) says. Put the result into `unbound/manifest.json`, and pack the folder. Do not put the file into `bundles`.
+
+   ```
+   ./ctrlz-release pack --dir unbound --root root.json --out unbound-<version>.ctrlz
+   ```
+
+2. Give the file to the panel. Then open the page of a node in the admin app, and its Versions tab. On the card "Unbound", press "Ask `<node>` to fetch".
+
+   ```
+   sudo ctrlz bundle import unbound-<version>.ctrlz
+   ```
+
+3. When the node has the file, run on the node:
+
+   ```
+   sudo ctrlz-node upgrade unbound <version>
+   ```
+
+</Steps>
+
+Do one node of a pair at a time, the fallback first: the advertised node of a pair refuses the command without `--serving`. When the new Unbound does not run or does not resolve, the command puts the previous one back.

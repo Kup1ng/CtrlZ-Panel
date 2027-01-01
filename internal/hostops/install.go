@@ -433,8 +433,11 @@ func (e InstallEnv) installUmask() (restore func()) {
 func (s *installRun) step2(ctx context.Context) error {
 	defer s.env.installUmask()() // step 2 of 9.3 unpacks with umask 022, whatever root's is
 	p := s.env.Paths
-	if err := os.MkdirAll(filepath.Join(p.Opt, "releases"), 0o755); err != nil {
-		return err
+	// Before anything is unpacked below them: the parents of a release are as much what root runs as the release is.
+	for _, dir := range []string{p.Opt, filepath.Join(p.Opt, "releases")} {
+		if err := ownDir(dir); err != nil {
+			return err
+		}
 	}
 	tmp, err := os.MkdirTemp(filepath.Join(p.Opt, "releases"), ".unpack-*")
 	if err != nil {
@@ -496,6 +499,9 @@ func (s *installRun) placeRelease(tmp string, installed bool) error {
 		// tool runs and applies as root, for their own. It keeps its inode, so no container has to be made again.
 		if err := copyAttrs(tmp, s.relDir); err != nil {
 			return fmt.Errorf("setting the owner and mode of the release directory: %w", err)
+		}
+		if err := closeTree(tmp, s.relDir); err != nil {
+			return fmt.Errorf("setting the owner and mode of the directories of the release: %w", err)
 		}
 		changes, err := planTree(tmp, s.relDir)
 		if err != nil {
