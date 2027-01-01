@@ -1,0 +1,56 @@
+# SMS gateways \{#sms-gateways\}
+
+The panel sends login codes and security notices through an SMS gateway. Two providers are supported, `sms_ir` and `melipayamak`. The [SMS page](/sms) of the admin app has five tabs.
+
+## The five tabs \{#tabs\}
+
+| Tab | What it does |
+|---|---|
+| Gateways | The credentials of each provider, its price per message, the last success and the last error, and a test send. |
+| Routing | Which gateway sends first, and which takes over. |
+| Templates | The text of each message in Persian and English, and for each provider the template id and the parameter names. |
+| Limits | The caps on codes and on what the service may spend each day. |
+| Stats | Messages, cost and failures per day and per gateway. |
+
+The panel server's outgoing address must be on each gateway's list of allowed addresses.
+
+## Credentials need the console \{#credentials\}
+
+Credentials that you save on the Gateways tab are sealed, never shown again, and stay pending. A pending pair carries no login code. Someone who takes over an admin session can stage credentials, but cannot make a single login code travel to them. The owner confirms them at the server console, with the host tool. Each command below runs the admin tool in a one-off admin container of the release, as root, on the panel server.
+
+When you save, the answer holds a fingerprint. It is shown once. Keep it: the confirm command needs it.
+
+```
+sudo ctrlz admin sms pending
+sudo ctrlz admin sms confirm <provider> --hint H --fingerprint F
+sudo ctrlz admin sms discard <provider>
+```
+
+- `<provider>` is `sms_ir` or `melipayamak`.
+- `pending` lists what waits, by provider and hint. It never shows the credentials. Under each pair it prints a `confirm` line to paste, with the hint in single quotes, and only when the hint is plain printable text. If the hint holds a control or invisible character, the line is not printed, and `sudo ctrlz admin sms confirm` refuses such a hint: if you saved that pair yourself, discard it and enter the credentials again.
+- `confirm` makes them the active credentials. `--hint` is the hint that `pending` shows, and `--fingerprint` is the F that the save returned. If you did not save them yourself, discard them instead.
+- `discard` drops them. The panel refuses a new pair for a provider while one waits. If you lost the fingerprint, discard and save again.
+
+## Routing \{#routing\}
+
+The primary gateway sends first, and the fallback takes over when the primary fails. They must be different gateways, and only a gateway that has credentials can be chosen. A test send goes through the one gateway you picked and does not fall back to another.
+
+## The texts \{#texts\}
+
+A login-code text and a security notice must each fit one billed part. The page shows the limit for Persian and for English, and counts the parts as you type. A text holds no link. A notice holds no placeholder, because it carries no value. An English text may use only GSM characters: one other letter makes it a Unicode message of 70 characters a part.
+
+## If the key of the credentials is lost \{#lost-key\}
+
+If a key of the `sms_cred` domain is lost, the saved credentials sealed under it cannot be opened.
+
+<Steps>
+
+1. Run `sudo ctrlz keys status`. It names the key number that is lost: one that the key file does not hold, or one whose key in the file does not open the stored credentials. If the key file itself is missing, make one first, as [A lost domain key](/docs/tech/compromise#domain-key) says, and run it again.
+2. Run `sudo ctrlz keys declare-lost sms_cred --key-number N` and type the line it asks for. It discards the pending credentials that were encrypted under that key and tells you how many of the others still open.
+3. Save the gateway credentials again on the Gateways tab, and keep the fingerprint.
+4. Run `sudo ctrlz admin sms pending` and `sudo ctrlz admin sms confirm` as above.
+5. Run `sudo ctrlz rekey sms_cred`. It runs last because it cannot re-encrypt a credential that does not open.
+
+</Steps>
+
+A `rekey` changes the fingerprint of a pair that waits, so discard such a pair and save it again.

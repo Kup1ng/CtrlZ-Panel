@@ -1,0 +1,243 @@
+# The offline root \{#root-ceremony\}
+
+The root is the file `root.json`. Every node and the panel trust the keys it names, so whoever holds the root keys decides who may sign for Ctrl Z. The root keys live on your own machine that is never online. The panel server holds only the signed root and public keys.
+
+The root has three keys. Any two of them sign a change.
+
+## The program \{#program\}
+
+The offline machine runs one program of the release, `ctrlz-root`. Each program comes with a `.sha256` file.
+
+| Offline machine | Files to carry to it |
+|---|---|
+| Linux, amd64 | `ctrlz-root` and `ctrlz-root.sha256` |
+| Windows, amd64 | `ctrlz-root.exe` and `ctrlz-root.exe.sha256` |
+
+There is no build for other systems. The program needs nothing installed and no network.
+
+Check the file on the offline machine, in the folder that holds both files. On Linux:
+
+```
+sha256sum -c ctrlz-root.sha256
+chmod +x ctrlz-root
+```
+
+The first command must print `ctrlz-root: OK`. On Windows, in PowerShell:
+
+```
+(Get-FileHash .\ctrlz-root.exe -Algorithm SHA256).Hash -eq (Get-Content .\ctrlz-root.exe.sha256).Split(" ")[0]
+```
+
+It must print `True`. If the check fails, do not run the program. Copy the files again.
+
+<Warning>
+  The `.sha256` file finds a damaged copy. It does not find a replaced program, because whoever can replace the program can replace this file too. The release set has no signature. So take the files from the build machine yourself, on media that only you handle.
+</Warning>
+
+## Where these commands run \{#where\}
+
+Run them on the offline machine. Set its clock first: the root and the signatures carry dates.
+
+The commands below are written for Linux, as `./ctrlz-root`. On Windows write `.\ctrlz-root.exe` in its place.
+
+The program refuses to run on a machine that looks like a panel server: one that has a Docker socket, or `deploy/compose/.env` below the current folder, or one of the folders `/srv/ctrlz`, `/etc/ctrlz/trust` and `/opt/ctrlz`. The refusal names the path it found. A panel server has `/srv/ctrlz` from its `keys` step on, so it is refused even before Docker is there. A machine that once ran the Linux client keeps `/etc/ctrlz` closed to ordinary users: that alone is no refusal. On Windows, in practice, only the `.env` file counts. The flag `--i-understand-online` turns every refusal off. Use it only in a lab.
+
+Use an encrypted disk on the offline machine. Deleting a file does not always erase it from the disk.
+
+The panel images have the same commands as `ctrlz root`.
+
+## Make the first root \{#init\}
+
+<Steps>
+
+1. On the panel server, run `keys --out DIR` as [Install the panel server](/docs/tech/install#keys) says. It writes `policy_key_pub` and `catalog_key_pub`.
+2. Carry the program, its `.sha256` file and these two public keys to the offline machine. Put them in one folder and check the program, as above.
+3. Make the key that signs the data bundles of a release, with the first command below.
+4. Make the root, with the second command. `root` is a new folder.
+5. Write down the SHA-256 of `root.json` that it prints, and the three root key ids with their numbers. The install asks for the SHA-256 as `--root-hash`, every later change of the root is checked against it, and a lost or stolen key is replaced by its id.
+6. Copy the keys to four offline media, as [Copy the keys to four media](#media) says. It deletes the private keys from this machine once every copy is checked.
+7. Carry `root/root.json` to the panel server and to the build machine.
+
+</Steps>
+
+```
+./ctrlz-root keygen --out catalog_offline.key
+./ctrlz-root init --out-dir root --policy-pub policy_key_pub --catalog-pub catalog_key_pub --catalog-pub catalog_offline.key.pub
+```
+
+`keygen` writes `catalog_offline.key` and `catalog_offline.key.pub`. `init` writes `root-1.key` to `root-3.key` (each with a `.pub` file) and `root.json`. It never writes over a file that exists and never prints a key. It prints the key ids and the SHA-256 of `root.json`. If it stops half way, use a new folder.
+
+On Linux each private key gets mode 0600. Windows, and a FAT or exFAT stick, keep no mode: the program says so, and you keep the file where only you can read it.
+
+`--policy-pub FILE` is required, at least once. `--catalog-pub FILE` can be given more than once. Do not leave out `catalog_offline.key.pub`: without it the data bundles of the release do not verify against your root.
+
+## Copy the keys to four media \{#media\}
+
+You make two copies of each of two media, and keep the four in different places:
+
+| Media | What is on them |
+|---|---|
+| A and A2 | `root-1.key`, `root-2.key`, the offline catalog key with its public half, `root.json` |
+| B and B2 | `root-3.key`, `root.json` |
+
+<Warning>
+  Medium A holds two root keys: whoever takes A or A2 can sign any root and any code alone. If A and A2 are both lost, only `root-3.key` is left and the root can never sign again. [If a key or a server is lost](/docs/tech/compromise#root-key) says what to do then.
+</Warning>
+
+`/media/A`, `/media/A2`, `/media/B` and `/media/B2` stand for where your four media are mounted. A USB hub lets you plug in all four. Paste this block as one piece. It copies only when all four are mounted and none of them holds a `.key` file: a copy into a folder with nothing mounted on it would leave keys on the disk of this machine, and a copy onto a medium with older keys would write over them. So use four media that hold no key, and if you are making a whole new root, take out your old media first.
+
+```
+findmnt /media/A && findmnt /media/A2 && findmnt /media/B && findmnt /media/B2 &&
+f=$(find /media/A /media/A2 /media/B /media/B2 -maxdepth 1 -name '*.key') && [ -z "$f" ] &&
+cp root/root-1.key root/root-2.key catalog_offline.key catalog_offline.key.pub root/root.json /media/A/ &&
+cp root/root-1.key root/root-2.key catalog_offline.key catalog_offline.key.pub root/root.json /media/A2/ &&
+cp root/root-3.key root/root.json /media/B/ &&
+cp root/root-3.key root/root.json /media/B2/ &&
+sync
+```
+
+Now unmount all four (`umount /media/A` and so on), take them out, plug them in and mount them again. Without this, `cmp` can read the copy the computer still holds in memory, and not the stick. Then run the next block as one piece. It deletes the private keys only when all four media are mounted and every copy matches:
+
+```
+findmnt /media/A && findmnt /media/A2 && findmnt /media/B && findmnt /media/B2 &&
+cmp root/root-1.key /media/A/root-1.key && cmp root/root-1.key /media/A2/root-1.key &&
+cmp root/root-2.key /media/A/root-2.key && cmp root/root-2.key /media/A2/root-2.key &&
+cmp catalog_offline.key /media/A/catalog_offline.key && cmp catalog_offline.key /media/A2/catalog_offline.key &&
+cmp catalog_offline.key.pub /media/A/catalog_offline.key.pub && cmp catalog_offline.key.pub /media/A2/catalog_offline.key.pub &&
+cmp root/root-3.key /media/B/root-3.key && cmp root/root-3.key /media/B2/root-3.key &&
+cmp root/root.json /media/A/root.json && cmp root/root.json /media/A2/root.json &&
+cmp root/root.json /media/B/root.json && cmp root/root.json /media/B2/root.json &&
+rm root/root-1.key root/root-2.key root/root-3.key catalog_offline.key && echo deleted
+```
+
+It must end with `deleted`. If it does not, nothing was deleted: find out why. If a copy on new media went wrong, format those four media, with no other medium plugged in, and paste the first block again. Never format a medium that held a key before you pasted the first block: use another one in its place.
+
+On Windows, use PowerShell. `E:` and `F:` stand for A and A2, `G:` and `H:` for B and B2: check the letters with `Get-Volume`. Copy:
+
+```
+& {
+  $ErrorActionPreference = 'Stop'
+  foreach ($d in 'E:', 'F:', 'G:', 'H:') {
+    if (-not (Test-Path "$d\")) { throw "no medium at ${d}: nothing is copied" }
+    if (Test-Path "$d\*.key") { throw "$d holds a key already: nothing is copied" }
+  }
+  foreach ($d in 'E:', 'F:') { Copy-Item root\root-1.key, root\root-2.key, catalog_offline.key, catalog_offline.key.pub, root\root.json "$d\" }
+  foreach ($d in 'G:', 'H:') { Copy-Item root\root-3.key, root\root.json "$d\" }
+}
+```
+
+Eject all four with Safely Remove Hardware, take them out and plug them in again. Then:
+
+```
+& {
+  $ErrorActionPreference = 'Stop'
+  $a = 'root\root-1.key', 'root\root-2.key', 'catalog_offline.key', 'catalog_offline.key.pub', 'root\root.json'
+  $b = 'root\root-3.key', 'root\root.json'
+  $media = @{ 'E:' = $a; 'F:' = $a; 'G:' = $b; 'H:' = $b }
+  foreach ($d in $media.Keys) {
+    foreach ($f in $media[$d]) {
+      $here = (Get-FileHash -ErrorAction Stop -LiteralPath $f).Hash
+      $there = (Get-FileHash -ErrorAction Stop -LiteralPath "$d\$(Split-Path -Leaf $f)").Hash
+      if (-not $here -or $here -ne $there) { throw "not the same on ${d}: $f" }
+    }
+  }
+  Remove-Item root\root-1.key, root\root-2.key, root\root-3.key, catalog_offline.key
+  'deleted'
+}
+```
+
+It must print `deleted`. If it stops with an error, the private keys are still on the machine. The copy block stops, and names the letter, when a medium is not there or holds a `.key` file already. After a copy that went wrong, do as said above for Linux.
+
+## Sign the release \{#sign-release\}
+
+The panel file and the bundles inside it are checked against your root. So `panel-<version>.ctrlz` exists only after you have signed them. [Make a release](/docs/tech/build-release) has the commands of the build machine.
+
+The build machine writes one unsigned manifest beside each bundle folder, named `<folder>.manifest.unsigned.json`, and prints its SHA-256. Only these small files come to the offline machine. Sign each one with the keys of its kind:
+
+| Manifest of | Sign with |
+|---|---|
+| `node`, `xray`, `unbound`, `os_debs`, `panel` | two root keys |
+| `filters`, `services`, `geoip`, `dnsroot` | `catalog_offline.key` |
+
+For a node bundle and for a filters bundle:
+
+```
+./ctrlz-root sign-manifest --root root/root.json --kind node --key /media/A/root-1.key --key /media/A/root-2.key --out node.manifest.json node.manifest.unsigned.json
+./ctrlz-root sign-manifest --root root/root.json --kind filters --key /media/A/catalog_offline.key --out filters.manifest.json filters.manifest.unsigned.json
+```
+
+`--kind` is the kind you mean to sign, and a file of another kind is not signed. The command prints the SHA-256 of the `--root` file: compare it with the value you wrote down at `init`. Before it signs, it prints the kind, the version, the dates and the SHA-256 of the file. Compare that SHA-256 with the one the build machine printed, and stop if they differ. It checks its result against the root before it writes the file. It never writes over a file, so give each result its own name. After a change of the root, add each rotation you installed with `--chain`, as [Change the root later](#rotate) says.
+
+On the build machine, put each signed file in its bundle folder under the name `manifest.json`, and pack the folder:
+
+```
+ctrlz-release pack --dir DIR --root root.json --out bundles/<kind>-<version>.ctrlz
+```
+
+The name is the rule of `build panel`: the kind, a dash, the version of its manifest and `.ctrlz`, and the six bundles in one folder.
+
+The order matters, so you carry files to the offline machine twice.
+
+<Steps>
+
+1. Sign the manifests of the six bundles that the panel file holds: `node`, `xray`, `dnsroot`, `geoip`, `services` and `filters`. Pack them on the build machine.
+2. The build machine builds the panel folder from these packed bundles and writes its unsigned manifest. Sign it with two root keys, and pack it. The result is `panel-<version>.ctrlz`.
+
+</Steps>
+
+## Which files travel \{#files\}
+
+| File | Where it goes |
+|---|---|
+| `policy_key_pub`, `catalog_key_pub` | From the panel server to the offline machine. They are public. |
+| `policy_key_next_pub`, and the new `catalog_key_pub` | From the server to the offline machine, when you rotate a key (see [Rotating keys](/docs/tech/key-rotation)). They are public. |
+| `root.json`, the version 1 file of `init` | To the panel server and the build machine, and a copy with the keys. It is public. |
+| `root-N.json`, one for each change | To the panel server. A copy of each one the server installed stays on the offline machine, for `--chain`. |
+| `root-N.root.json` | To the build machine, as its `--root`. It is public. |
+| Unsigned manifests | From the build machine to the offline machine. |
+| Signed manifests | From the offline machine to the build machine. They are public. |
+| `root-1.key`, `root-2.key`, `root-3.key` | Nowhere. The offline media of [step 6](#media) only. |
+| `catalog_offline.key` | Offline media. Never the panel server. |
+
+<Warning>
+  Never carry a `root.json` from the panel server to the offline machine. Whoever takes the server can change that file, and a root you sign from it would carry his change to every node.
+</Warning>
+
+## Change the root later \{#rotate\}
+
+A change makes a new root file, signed by two of the root keys. Use it to add or drop a policy or catalog key, or to replace a root key.
+
+```
+./ctrlz-root rotate --root root/root.json [--root-hash SHA256] [--chain root-N.json]... --key FILE --key FILE [--policy-pub FILE]... [--catalog-pub FILE]... [--replace-root OLD_ID=NEW_PUB]... --out root-N.json
+```
+
+- `--root` is always the `root.json` that `init` wrote. Give every change the panel server installed since then with its own `--chain`, oldest first: the second change gives `--chain root-2.json`, the third `--chain root-2.json --chain root-3.json`. The program refuses a later version as `--root`.
+- A `root-N.json` you did not install is never chained: delete it and its `root-N.root.json`, and make it again.
+- The command prints the SHA-256 of the `--root` file. Compare it with the value you wrote down at `init`, and stop if it differs: a file with the same shape can carry someone else's key. `--root-hash` with that value makes the program refuse any other file.
+- `--policy-pub` and `--catalog-pub` give the complete list the new root will name for that role. Repeat the keys you keep as well as a new one, `catalog_offline.key.pub` included. A role with no flag keeps its old list.
+- Give each signing `--key` once. A key that is a root key of neither the old nor the new root is refused.
+- To replace two root keys you also need the private key of one successor, because the new root has to verify by its own rule too.
+- Replacing root key 1 or 2 ends the signatures on the `node`, `xray` and `panel` files of your releases. Read [A lost or stolen root key](/docs/tech/compromise#root-key) before you install such a root.
+- The command prints the root it changes, with every key id in full. It warns when a catalog key is dropped, and it checks its result the way a node would, before it writes a file.
+
+It writes two files: `root-N.json` for the panel server, and `root-N.root.json` for the build machine.
+
+Install the first one on the panel server:
+
+```
+sudo ctrlz root install [--yes] FILE
+```
+
+It checks the file against the installed root, refuses a root that lacks this server's `policy_key` or `catalog_key`, prints what each grant gains and loses, warns when the offline catalog key is dropped, and asks `[y/N]`. `--yes` skips the question. Then it writes the files and restarts the hub, the worker and the admin so they read the new root. Exit code 4 means the files are written and the services were not restarted: restart them before you go on. Exit code 32 means you answered no.
+
+While an upgrade or a rollback run is open, the command refuses with exit code 5 and changes nothing: both releases of that run are checked against the installed root. Finish the run first (`sudo ctrlz upgrade FILE`, or `sudo ctrlz rollback`). When the key cannot wait, give the run up with `sudo ctrlz upgrade --abandon`, after you have read what it leaves running in [Upgrade](/docs/tech/upgrade).
+
+Rotating the policy key uses this command in the middle. See [Rotating keys](/docs/tech/key-rotation).
+
+## One extra key \{#keygen\}
+
+```
+./ctrlz-root keygen --out FILE
+```
+
+This makes one new key, with its public half in `FILE.pub`. Use it for a replacement root key. The private key stays on this machine until you delete it: copy it to new media and delete it with the checked blocks of [A lost or stolen root key](/docs/tech/compromise#root-key).

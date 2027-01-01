@@ -1,0 +1,418 @@
+{
+  "about": "What the panel serves for an uploaded or issued zone certificate, and what a node takes. Each case is one upload and the chain the panel stores and sends for it, both as names of certificates. The leaf's P-256 private scalar is the SHA-256 of leaf_scalar_is_sha256_of. Written by internal/certcheck zonechain_vectors_test.go.",
+  "node_rules": [
+    "the chain is PEM CERTIFICATE blocks only, at least 1 and at most 8, the leaf first",
+    "the sealed key is PKCS#8 and is the key of the leaf",
+    "each certificate is signed by the one after it (x509 CheckSignatureFrom); the last needs no issuer in the bundle",
+    "the leaf's DNS names, sorted as written and compared without case, are exactly \u003czone\u003e, *.\u003czone\u003e and *.verify.\u003czone\u003e of a live zone",
+    "the leaf is valid now by the node's clock"
+  ],
+  "now": "2026-11-25T12:00:00Z",
+  "zone": "dns.example.ir",
+  "leaf_scalar_is_sha256_of": "ctrlz zone-chain vector leaf",
+  "certificates": {
+    "cross": "-----BEGIN CERTIFICATE-----\nMIIBhjCCASygAwIBAgIBaDAKBggqhkjOPQQDAjAaMRgwFgYDVQQDEw92ZWN0b3Ig\nb2xkIHJvb3QwHhcNMjYxMTIzMTIwMDAwWhcNNDYxMTI1MTIwMDAwWjAaMRgwFgYD\nVQQDEw92ZWN0b3IgbmV3IHJvb3QwWTATBgcqhkjOPQIBBggqhkjOPQMBBwNCAARn\nSYfKj6Z/04/R8hulQaiPIxFwwpzwox7wkKEa6m0SgGlO2RQbh5qzghATfQQR7QSR\nfMwNjD03dY6MN2lcM6YRo2MwYTAOBgNVHQ8BAf8EBAMCAgQwDwYDVR0TAQH/BAUw\nAwEB/zAdBgNVHQ4EFgQU75yip++Tc76M8xqOmibq9ApfB8IwHwYDVR0jBBgwFoAU\nOl1ElYnDRxJrEzNjwaxDAi4EZI8wCgYIKoZIzj0EAwIDSAAwRQIgb4jciW8W6qqu\nb1SJCYT94c3LHJsgsEPO2Uq/kNks2FYCIQCD2Y/PDQknjgDs3q3iqMG23jHG+CID\n0yh9XHx2qhxRfw==\n-----END CERTIFICATE-----\n",
+    "cross2": "-----BEGIN CERTIFICATE-----\nMIIBhzCCAS6gAwIBAgIBaTAKBggqhkjOPQQDAjAcMRowGAYDVQQDExF2ZWN0b3Ig\ndGhpcmQgcm9vdDAeFw0yNjExMjMxMjAwMDBaFw00NjExMjUxMjAwMDBaMBoxGDAW\nBgNVBAMTD3ZlY3RvciBuZXcgcm9vdDBZMBMGByqGSM49AgEGCCqGSM49AwEHA0IA\nBGdJh8qPpn/Tj9HyG6VBqI8jEXDCnPCjHvCQoRrqbRKAaU7ZFBuHmrOCEBN9BBHt\nBJF8zA2MPTd1jow3aVwzphGjYzBhMA4GA1UdDwEB/wQEAwICBDAPBgNVHRMBAf8E\nBTADAQH/MB0GA1UdDgQWBBTvnKKn75NzvozzGo6aJur0Cl8HwjAfBgNVHSMEGDAW\ngBSTXruviESLHa2Ppvh80T5ZxCAphzAKBggqhkjOPQQDAgNHADBEAiBDa2JJRYaX\nHBkITGaZI0rjFsXK9nhgzVXHSO7hOE90IgIgVyHINHHGnI5UrFCMViSlIK7PwLPx\n8GhTW5qWfhdcs6E=\n-----END CERTIFICATE-----\n",
+    "crossEnded": "-----BEGIN CERTIFICATE-----\nMIIBhTCCASygAwIBAgIBajAKBggqhkjOPQQDAjAaMRgwFgYDVQQDEw92ZWN0b3Ig\nb2xkIHJvb3QwHhcNMjYxMTIzMTIwMDAwWhcNMjYxMTI1MTEwMDAwWjAaMRgwFgYD\nVQQDEw92ZWN0b3IgbmV3IHJvb3QwWTATBgcqhkjOPQIBBggqhkjOPQMBBwNCAARn\nSYfKj6Z/04/R8hulQaiPIxFwwpzwox7wkKEa6m0SgGlO2RQbh5qzghATfQQR7QSR\nfMwNjD03dY6MN2lcM6YRo2MwYTAOBgNVHQ8BAf8EBAMCAgQwDwYDVR0TAQH/BAUw\nAwEB/zAdBgNVHQ4EFgQU75yip++Tc76M8xqOmibq9ApfB8IwHwYDVR0jBBgwFoAU\nOl1ElYnDRxJrEzNjwaxDAi4EZI8wCgYIKoZIzj0EAwIDRwAwRAIgWJ4o1Dx6h5Gj\nVdrNEqbIk4SHEPetYd2SrZn7CdFtC5wCIBBrfJNH1kTFkNsK85YtNnW4AvBksY+N\n1F9E5YZ1VE4J\n-----END CERTIFICATE-----\n",
+    "leaf": "-----BEGIN CERTIFICATE-----\nMIIBsTCCAVigAwIBAgIBbzAKBggqhkjOPQQDAjAkMSIwIAYDVQQDExl2ZWN0b3Ig\nbG93ZXIgaW50ZXJtZWRpYXRlMB4XDTI2MTEyNTExMDAwMFoXDTI3MDIyMzEyMDAw\nMFowDzENMAsGA1UEAxMEbGVhZjBZMBMGByqGSM49AgEGCCqGSM49AwEHA0IABBdu\no/yZP5vO/4dvet/Gn4ojSMMIuEhC/x2Ft1KvwOeI4fqOGj54eeChjME7Y+T1vxbD\nC6fEf76HuJy4zqAheoSjgY8wgYwwDgYDVR0PAQH/BAQDAgeAMBMGA1UdJQQMMAoG\nCCsGAQUFBwMBMB8GA1UdIwQYMBaAFHjjav/DaBaJmxM324c6y1A0ZDazMEQGA1Ud\nEQQ9MDuCDmRucy5leGFtcGxlLmlyghAqLmRucy5leGFtcGxlLmlyghcqLnZlcmlm\neS5kbnMuZXhhbXBsZS5pcjAKBggqhkjOPQQDAgNHADBEAiAE6JWxxDdtzjagI97D\nU5G3EsI9IhT+R+Z3hEP+GugZrQIgVq+958mfC2Ye9ITUVYzJDQ1p+xNmDiKuYKWb\n2hhux1s=\n-----END CERTIFICATE-----\n",
+    "lower": "-----BEGIN CERTIFICATE-----\nMIIBmzCCAUCgAwIBAgIBbDAKBggqhkjOPQQDAjAkMSIwIAYDVQQDExl2ZWN0b3Ig\ndXBwZXIgaW50ZXJtZWRpYXRlMB4XDTI2MTEyMzEyMDAwMFoXDTQ2MTEyNTEyMDAw\nMFowJDEiMCAGA1UEAxMZdmVjdG9yIGxvd2VyIGludGVybWVkaWF0ZTBZMBMGByqG\nSM49AgEGCCqGSM49AwEHA0IABKrgh6kYxWn4nUhpprwVxw7CydyZhkEOOcS/FS+n\n5nVUu31DWG1CzDtk3J3Ep8wC98v2jBzw6nTlWjzLsxGYD8WjYzBhMA4GA1UdDwEB\n/wQEAwICBDAPBgNVHRMBAf8EBTADAQH/MB0GA1UdDgQWBBR442r/w2gWiZsTN9uH\nOstQNGQ2szAfBgNVHSMEGDAWgBSxvjVJnVrWpsjTnXm6GIuGzoQY1zAKBggqhkjO\nPQQDAgNJADBGAiEA5vE8+cDheumxQuiFGpyYUZZILDljM4a1sB6FQvjrD2ACIQDY\n0AoCCLJ5HL9e6Bj3LdgPR9bEeKS16BTIZbL33eFNSg==\n-----END CERTIFICATE-----\n",
+    "lowerAgain": "-----BEGIN CERTIFICATE-----\nMIIBmzCCAUCgAwIBAgIBbTAKBggqhkjOPQQDAjAkMSIwIAYDVQQDExl2ZWN0b3Ig\ndXBwZXIgaW50ZXJtZWRpYXRlMB4XDTI2MTEyMzEyMDAwMFoXDTQ2MTEyNTEyMDAw\nMFowJDEiMCAGA1UEAxMZdmVjdG9yIGxvd2VyIGludGVybWVkaWF0ZTBZMBMGByqG\nSM49AgEGCCqGSM49AwEHA0IABKrgh6kYxWn4nUhpprwVxw7CydyZhkEOOcS/FS+n\n5nVUu31DWG1CzDtk3J3Ep8wC98v2jBzw6nTlWjzLsxGYD8WjYzBhMA4GA1UdDwEB\n/wQEAwICBDAPBgNVHRMBAf8EBTADAQH/MB0GA1UdDgQWBBR442r/w2gWiZsTN9uH\nOstQNGQ2szAfBgNVHSMEGDAWgBSxvjVJnVrWpsjTnXm6GIuGzoQY1zAKBggqhkjO\nPQQDAgNJADBGAiEAqAzeJou6NNO1jwcO/WI/o7zTOUOopToktL/q8Xi+t10CIQDQ\npYYj67TIuU0cHnlvK/DzOzdYsHtyOhto0YM8+TBh2g==\n-----END CERTIFICATE-----\n",
+    "mixedCase": "-----BEGIN CERTIFICATE-----\nMIIBtjCCAV2gAwIBAgIBcjAKBggqhkjOPQQDAjAkMSIwIAYDVQQDExl2ZWN0b3Ig\nbG93ZXIgaW50ZXJtZWRpYXRlMB4XDTI2MTEyNTExMDAwMFoXDTI3MDIyMzEyMDAw\nMFowFDESMBAGA1UEAxMJbWl4ZWRDYXNlMFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcD\nQgAEF26j/Jk/m87/h29638afiiNIwwi4SEL/HYW3Uq/A54jh+o4aPnh54KGMwTtj\n5PW/FsMLp8R/voe4nLjOoCF6hKOBjzCBjDAOBgNVHQ8BAf8EBAMCB4AwEwYDVR0l\nBAwwCgYIKwYBBQUHAwEwHwYDVR0jBBgwFoAUeONq/8NoFombEzfbhzrLUDRkNrMw\nRAYDVR0RBD0wO4IOZG5zLmV4YW1wbGUuaXKCECouZG5zLmV4YW1wbGUuaXKCFyou\nVmVyaWZ5LmRucy5leGFtcGxlLmlyMAoGCCqGSM49BAMCA0cAMEQCIDpmWdt0oQZ2\nxdnyDYaVGKID0L04/mf+6F/UgsuFvL9CAiAWVVLj6xsv0fGE5dlUAGVYu8WAP7rj\nt7QpQGUPhapJCQ==\n-----END CERTIFICATE-----\n",
+    "new": "-----BEGIN CERTIFICATE-----\nMIIBZjCCAQugAwIBAgIBZTAKBggqhkjOPQQDAjAaMRgwFgYDVQQDEw92ZWN0b3Ig\nbmV3IHJvb3QwHhcNMjYxMTIzMTIwMDAwWhcNNDYxMTI1MTIwMDAwWjAaMRgwFgYD\nVQQDEw92ZWN0b3IgbmV3IHJvb3QwWTATBgcqhkjOPQIBBggqhkjOPQMBBwNCAARn\nSYfKj6Z/04/R8hulQaiPIxFwwpzwox7wkKEa6m0SgGlO2RQbh5qzghATfQQR7QSR\nfMwNjD03dY6MN2lcM6YRo0IwQDAOBgNVHQ8BAf8EBAMCAgQwDwYDVR0TAQH/BAUw\nAwEB/zAdBgNVHQ4EFgQU75yip++Tc76M8xqOmibq9ApfB8IwCgYIKoZIzj0EAwID\nSQAwRgIhAMruQo8+eqOquKrcjqQB7VX3yRx686YK5z/mWR0bWMffAiEAoQlnq6DL\nbmv2iXTY5QrN1Vx/DZqTfk7uTPeify32NgI=\n-----END CERTIFICATE-----\n",
+    "old": "-----BEGIN CERTIFICATE-----\nMIIBZjCCAQugAwIBAgIBZjAKBggqhkjOPQQDAjAaMRgwFgYDVQQDEw92ZWN0b3Ig\nb2xkIHJvb3QwHhcNMjYxMTIzMTIwMDAwWhcNNDYxMTI1MTIwMDAwWjAaMRgwFgYD\nVQQDEw92ZWN0b3Igb2xkIHJvb3QwWTATBgcqhkjOPQIBBggqhkjOPQMBBwNCAAQH\nqjSB8LAfGcGRlY72JJWofW2YwZwSjR+lg/ZxPusuk4rtnsDs26WXMh+kT75rPm6j\n3LZw0+TtH+qXq+T3IZ2zo0IwQDAOBgNVHQ8BAf8EBAMCAgQwDwYDVR0TAQH/BAUw\nAwEB/zAdBgNVHQ4EFgQUOl1ElYnDRxJrEzNjwaxDAi4EZI8wCgYIKoZIzj0EAwID\nSQAwRgIhAPczk8dsxCP0mW4i3YVlUGhPJidwdSGTnYPEOuN2kmgZAiEAhh+wTMGO\n1vWGFgqidodaZcSro3lxY0Zk9zm2GEnPidI=\n-----END CERTIFICATE-----\n",
+    "otherLeaf": "-----BEGIN CERTIFICATE-----\nMIIBtzCCAV2gAwIBAgIBcDAKBggqhkjOPQQDAjAkMSIwIAYDVQQDExl2ZWN0b3Ig\nbG93ZXIgaW50ZXJtZWRpYXRlMB4XDTI2MTEyNTExMDAwMFoXDTI3MDIyMzEyMDAw\nMFowFDESMBAGA1UEAxMJb3RoZXJMZWFmMFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcD\nQgAEGaTMOYz2K3ogCG5QAUGPkSFhrvBpUapoMstYt4+3mSWShWtprHUtimFVsNfL\nEPXFvjxeB+3ou8/vebapMv+xcKOBjzCBjDAOBgNVHQ8BAf8EBAMCB4AwEwYDVR0l\nBAwwCgYIKwYBBQUHAwEwHwYDVR0jBBgwFoAUeONq/8NoFombEzfbhzrLUDRkNrMw\nRAYDVR0RBD0wO4IOZG5zLmV4YW1wbGUuaXKCECouZG5zLmV4YW1wbGUuaXKCFyou\ndmVyaWZ5LmRucy5leGFtcGxlLmlyMAoGCCqGSM49BAMCA0gAMEUCIQDVKIQsB1dt\nxVayhV6N0myBiGlLHs2y6NSoQXcvHES0sAIgHCgXnJqIapKH3J0EvBzrLrD6ZQtH\n13gjRxkybPomdB8=\n-----END CERTIFICATE-----\n",
+    "repeatedName": "-----BEGIN CERTIFICATE-----\nMIIByjCCAXCgAwIBAgIBcTAKBggqhkjOPQQDAjAkMSIwIAYDVQQDExl2ZWN0b3Ig\nbG93ZXIgaW50ZXJtZWRpYXRlMB4XDTI2MTEyNTExMDAwMFoXDTI3MDIyMzEyMDAw\nMFowFzEVMBMGA1UEAxMMcmVwZWF0ZWROYW1lMFkwEwYHKoZIzj0CAQYIKoZIzj0D\nAQcDQgAEF26j/Jk/m87/h29638afiiNIwwi4SEL/HYW3Uq/A54jh+o4aPnh54KGM\nwTtj5PW/FsMLp8R/voe4nLjOoCF6hKOBnzCBnDAOBgNVHQ8BAf8EBAMCB4AwEwYD\nVR0lBAwwCgYIKwYBBQUHAwEwHwYDVR0jBBgwFoAUeONq/8NoFombEzfbhzrLUDRk\nNrMwVAYDVR0RBE0wS4IOZG5zLmV4YW1wbGUuaXKCECouZG5zLmV4YW1wbGUuaXKC\nFyoudmVyaWZ5LmRucy5leGFtcGxlLmlygg5kbnMuZXhhbXBsZS5pcjAKBggqhkjO\nPQQDAgNIADBFAiA/At8lPqRlckx78WT6qLuvG8NiHP/vWP88quyv9g/WrQIhAObs\nkBnMjLAl8C8CenBdHcfbxTc10I44KnUgOBiiQSkp\n-----END CERTIFICATE-----\n",
+    "stranger": "-----BEGIN CERTIFICATE-----\nMIIBhzCCASygAwIBAgIBbjAKBggqhkjOPQQDAjAaMRgwFgYDVQQDEw92ZWN0b3Ig\nb2xkIHJvb3QwHhcNMjYxMTIzMTIwMDAwWhcNNDYxMTI1MTIwMDAwWjAaMRgwFgYD\nVQQDEw92ZWN0b3Igc3RyYW5nZXIwWTATBgcqhkjOPQIBBggqhkjOPQMBBwNCAASm\nW23NYtCp5bZ4O4PSNyakV7aswwc2ey53V0oPAF8G+EuZdja2E38k9aPEKyzJhJQX\nxAg+V23VJTPdhLBPB+S4o2MwYTAOBgNVHQ8BAf8EBAMCAgQwDwYDVR0TAQH/BAUw\nAwEB/zAdBgNVHQ4EFgQU3/wVy6ls49ivwEhttCkgdFVac7YwHwYDVR0jBBgwFoAU\nOl1ElYnDRxJrEzNjwaxDAi4EZI8wCgYIKoZIzj0EAwIDSQAwRgIhAON//6M+i3J4\n5T7wEil66e+okOsnEGEAmSKiyVW/3cRrAiEA2wHNCj8d/RO7OLYKq5q6+BXT4I7T\nyV+vFssXR67cvFE=\n-----END CERTIFICATE-----\n",
+    "third": "-----BEGIN CERTIFICATE-----\nMIIBaTCCAQ+gAwIBAgIBZzAKBggqhkjOPQQDAjAcMRowGAYDVQQDExF2ZWN0b3Ig\ndGhpcmQgcm9vdDAeFw0yNjExMjMxMjAwMDBaFw00NjExMjUxMjAwMDBaMBwxGjAY\nBgNVBAMTEXZlY3RvciB0aGlyZCByb290MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcD\nQgAEfv1hbelZBColLVnLTo36B5qjE7Xi6fuQ1vtOjcsC+UlimDzfR9Clp/jWkSAt\nKgSpEzFkkcoTNwj386Zbrg2NTqNCMEAwDgYDVR0PAQH/BAQDAgIEMA8GA1UdEwEB\n/wQFMAMBAf8wHQYDVR0OBBYEFJNeu6+IRIsdrY+m+HzRPlnEICmHMAoGCCqGSM49\nBAMCA0gAMEUCIGdEUeFLZ7eemdqSDhO9eilCAZRHaq+GjmHsY9j3vgNpAiEA/y2X\n7yGd41YiPiHunrbc7kbydwEAqTRL9brOjZ0xLQU=\n-----END CERTIFICATE-----\n",
+    "upper": "-----BEGIN CERTIFICATE-----\nMIIBkDCCATagAwIBAgIBazAKBggqhkjOPQQDAjAaMRgwFgYDVQQDEw92ZWN0b3Ig\nbmV3IHJvb3QwHhcNMjYxMTIzMTIwMDAwWhcNNDYxMTI1MTIwMDAwWjAkMSIwIAYD\nVQQDExl2ZWN0b3IgdXBwZXIgaW50ZXJtZWRpYXRlMFkwEwYHKoZIzj0CAQYIKoZI\nzj0DAQcDQgAEH9H31++ZzCqx6fsA5Bk4xBb8/wGXT1XYSRKqWE9UGyUA6YWREkYX\n7aXaSvlPGNdtPg8kh8YdUnp3RSQnCo17B6NjMGEwDgYDVR0PAQH/BAQDAgIEMA8G\nA1UdEwEB/wQFMAMBAf8wHQYDVR0OBBYEFLG+NUmdWtamyNOdeboYi4bOhBjXMB8G\nA1UdIwQYMBaAFO+coqfvk3O+jPMajpom6vQKXwfCMAoGCCqGSM49BAMCA0gAMEUC\nIGy8BpEbWKXvbtOamtFtvs6uXkcPKAWBwpB31sX04OGdAiEAsDuuwYbEimu7MqOG\nLuaYLSd+Mmq+Xvj6ghysNe4cIYo=\n-----END CERTIFICATE-----\n"
+  },
+  "cases": [
+    {
+      "name": "in order",
+      "trusted": [
+        "new"
+      ],
+      "upload": [
+        "leaf",
+        "lower",
+        "upper"
+      ],
+      "chain": [
+        "leaf",
+        "lower",
+        "upper"
+      ],
+      "node_takes_upload": true
+    },
+    {
+      "name": "intermediates swapped",
+      "trusted": [
+        "new"
+      ],
+      "upload": [
+        "leaf",
+        "upper",
+        "lower"
+      ],
+      "chain": [
+        "leaf",
+        "lower",
+        "upper"
+      ],
+      "node_takes_upload": false
+    },
+    {
+      "name": "an intermediate twice",
+      "trusted": [
+        "new"
+      ],
+      "upload": [
+        "leaf",
+        "lower",
+        "lower",
+        "upper"
+      ],
+      "chain": [
+        "leaf",
+        "lower",
+        "upper"
+      ],
+      "node_takes_upload": false
+    },
+    {
+      "name": "the leaf twice",
+      "trusted": [
+        "new"
+      ],
+      "upload": [
+        "leaf",
+        "leaf",
+        "lower",
+        "upper"
+      ],
+      "chain": [
+        "leaf",
+        "lower",
+        "upper"
+      ],
+      "node_takes_upload": false
+    },
+    {
+      "name": "an unrelated certificate",
+      "trusted": [
+        "new"
+      ],
+      "upload": [
+        "leaf",
+        "lower",
+        "stranger",
+        "upper"
+      ],
+      "chain": [
+        "leaf",
+        "lower",
+        "upper"
+      ],
+      "node_takes_upload": false
+    },
+    {
+      "name": "a second leaf",
+      "trusted": [
+        "new"
+      ],
+      "upload": [
+        "leaf",
+        "otherLeaf",
+        "lower",
+        "upper"
+      ],
+      "chain": [
+        "leaf",
+        "lower",
+        "upper"
+      ],
+      "node_takes_upload": false
+    },
+    {
+      "name": "the root included at the end",
+      "trusted": [
+        "new"
+      ],
+      "upload": [
+        "leaf",
+        "lower",
+        "upper",
+        "new"
+      ],
+      "chain": [
+        "leaf",
+        "lower",
+        "upper"
+      ],
+      "node_takes_upload": true
+    },
+    {
+      "name": "the root in the middle",
+      "trusted": [
+        "new"
+      ],
+      "upload": [
+        "leaf",
+        "new",
+        "lower",
+        "upper"
+      ],
+      "chain": [
+        "leaf",
+        "lower",
+        "upper"
+      ],
+      "node_takes_upload": false
+    },
+    {
+      "name": "cross-signed, both roots trusted: the cross-signature the upload carries is kept",
+      "trusted": [
+        "new",
+        "old"
+      ],
+      "upload": [
+        "leaf",
+        "lower",
+        "upper",
+        "cross"
+      ],
+      "chain": [
+        "leaf",
+        "lower",
+        "upper",
+        "cross"
+      ],
+      "node_takes_upload": true
+    },
+    {
+      "name": "cross-signed, listed before the chain",
+      "trusted": [
+        "new",
+        "old"
+      ],
+      "upload": [
+        "leaf",
+        "cross",
+        "lower",
+        "upper"
+      ],
+      "chain": [
+        "leaf",
+        "lower",
+        "upper",
+        "cross"
+      ],
+      "node_takes_upload": false
+    },
+    {
+      "name": "cross-signed, only the new root trusted",
+      "trusted": [
+        "new"
+      ],
+      "upload": [
+        "leaf",
+        "lower",
+        "upper",
+        "cross"
+      ],
+      "chain": [
+        "leaf",
+        "lower",
+        "upper"
+      ],
+      "node_takes_upload": true
+    },
+    {
+      "name": "cross-signed, only the old root trusted",
+      "trusted": [
+        "old"
+      ],
+      "upload": [
+        "leaf",
+        "upper",
+        "cross",
+        "lower"
+      ],
+      "chain": [
+        "leaf",
+        "lower",
+        "upper",
+        "cross"
+      ],
+      "node_takes_upload": false
+    },
+    {
+      "name": "an ended cross-signature is dropped",
+      "trusted": [
+        "new",
+        "old"
+      ],
+      "upload": [
+        "leaf",
+        "lower",
+        "upper",
+        "crossEnded"
+      ],
+      "chain": [
+        "leaf",
+        "lower",
+        "upper"
+      ],
+      "node_takes_upload": true
+    },
+    {
+      "name": "the new root's own certificate beside its cross-signature",
+      "trusted": [
+        "old"
+      ],
+      "upload": [
+        "leaf",
+        "lower",
+        "upper",
+        "new",
+        "cross"
+      ],
+      "chain": [
+        "leaf",
+        "lower",
+        "upper",
+        "cross"
+      ],
+      "node_takes_upload": true
+    },
+    {
+      "name": "two cross-signatures, the first listed wins",
+      "trusted": [
+        "old",
+        "third"
+      ],
+      "upload": [
+        "leaf",
+        "lower",
+        "upper",
+        "cross",
+        "cross2"
+      ],
+      "chain": [
+        "leaf",
+        "lower",
+        "upper",
+        "cross"
+      ],
+      "node_takes_upload": false
+    },
+    {
+      "name": "two cross-signatures the other way round",
+      "trusted": [
+        "old",
+        "third"
+      ],
+      "upload": [
+        "leaf",
+        "lower",
+        "upper",
+        "cross2",
+        "cross"
+      ],
+      "chain": [
+        "leaf",
+        "lower",
+        "upper",
+        "cross2"
+      ],
+      "node_takes_upload": false
+    },
+    {
+      "name": "a reissued intermediate, the first listed wins",
+      "trusted": [
+        "new"
+      ],
+      "upload": [
+        "leaf",
+        "lower",
+        "lowerAgain",
+        "upper"
+      ],
+      "chain": [
+        "leaf",
+        "lower",
+        "upper"
+      ],
+      "node_takes_upload": false
+    },
+    {
+      "name": "a reissued intermediate the other way round",
+      "trusted": [
+        "new"
+      ],
+      "upload": [
+        "leaf",
+        "lowerAgain",
+        "lower",
+        "upper"
+      ],
+      "chain": [
+        "leaf",
+        "lowerAgain",
+        "upper"
+      ],
+      "node_takes_upload": false
+    },
+    {
+      "name": "an intermediate missing",
+      "trusted": [
+        "new"
+      ],
+      "upload": [
+        "leaf",
+        "upper"
+      ],
+      "panel_refuses": "not_public",
+      "node_takes_upload": false
+    },
+    {
+      "name": "an intermediate before the leaf",
+      "trusted": [
+        "new"
+      ],
+      "upload": [
+        "lower",
+        "leaf",
+        "upper"
+      ],
+      "panel_refuses": "invalid",
+      "node_takes_upload": false
+    },
+    {
+      "name": "a name of the leaf repeated",
+      "trusted": [
+        "new"
+      ],
+      "upload": [
+        "repeatedName",
+        "lower",
+        "upper"
+      ],
+      "panel_refuses": "invalid",
+      "node_takes_upload": false
+    },
+    {
+      "name": "a name of the leaf in a case that sorts elsewhere",
+      "trusted": [
+        "new"
+      ],
+      "upload": [
+        "mixedCase",
+        "lower",
+        "upper"
+      ],
+      "panel_refuses": "invalid",
+      "node_takes_upload": false
+    }
+  ]
+}
