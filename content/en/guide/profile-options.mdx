@@ -1,0 +1,32 @@
+# Profile options \{#profile-options\}
+
+The **Options** tab says how a Profile answers every device that uses it. Each row saves as you change it.
+
+## Which names get which treatment \{#default-rule\}
+
+**Default Rule** decides what happens to a name that no filter, service or rule decided. Block it, let it through, or send it through a location. A change here applies at once to every undecided name, and the panel says so before you confirm. Names of Iranian sites are never redirected, whatever you choose.
+
+## Protection \{#protection\}
+
+| Option | What it does |
+|---|---|
+| Block DNS exfiltration | Blocks queries that look like data smuggled out inside very long or unusual names. Normal browsing is not affected. |
+| DNS rebind protection | Drops answers that point a public name at an address inside your own network, so a web page cannot reach your router. |
+| Disable DNSSEC | Skips the signature check, for the rare site with broken signatures. See [DNSSEC](/docs/guide/dnssec). |
+| Safe search | Tells the search engines that support it to leave out explicit results. |
+| Restricted YouTube | Turns on YouTube's restricted mode for every device of this Profile. It cannot be turned off from the device. |
+
+## What a blocked name gets \{#block-response\}
+
+**Block response** has five modes: `0.0.0.0` and `::`, NXDOMAIN (the name does not exist), REFUSED, Custom (addresses you give) and Branded (a page of yours). See [The block page and its root certificate](/docs/guide/block-page).
+
+## Timing and network \{#timing\}
+
+- **Block TTL**, **Redirect TTL** and **Bypass TTL** set for how many seconds a device may remember each kind of answer. A short TTL makes a change reach the device sooner. Without a value Block and Redirect use 60 seconds, and Bypass keeps the TTL of each answer.
+- **EDNS client subnet** has three modes. With No ECS nothing about your network is sent, Auto sends the first part of your own address, and Custom sends the subnet you write.
+- **DNS64** gives a network that has only IPv6 an address for sites that have only IPv4. It never applies to blocked or redirected names.
+- **CNAME flattening** answers with the final address only, which some devices handle better.
+
+## Pause and lock \{#pause-and-lock\}
+
+**Disable this profile** and **Lock profile** are the last two rows. See [Profiles](/docs/guide/profiles) and [The profile lock](/docs/guide/profile-lock).
