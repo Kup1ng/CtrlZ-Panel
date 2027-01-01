@@ -1,0 +1,22 @@
+[Unit]
+Description=CtrlZ panel host firewall (own nftables tables)
+Before=network-pre.target
+Wants=network-pre.target
+DefaultDependencies=no
+After=local-fs.target ctrlz-firewall-boot.service
+
+# There is no ExecStop on purpose. Stopping this unit, or a restart whose start fails, must leave the loaded tables where they
+# are: deleting inet ctrlz would leave sshd, chronyd and the host resolver unfiltered on the internet. The file is one atomic nft
+# transaction (delete and recreate), so a failed load changes nothing and a good one replaces the tables without a gap.
+# fw-load takes the host's firewall lock (/run/ctrlz-firewall.lock, 45 s at most) like every other load, loads the file and then
+# checks that both tables are loaded with policy drop (round 5: a zero-length file, or one cut off after its leading deletes,
+# loads without error and leaves no table). When the file does not load or the check fails, fw-load puts the last confirmed
+# copy back (else the fallback table), and this unit fails, so Docker stays down.
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+TimeoutStartSec=90
+ExecStart=/usr/local/lib/ctrlz/fw-load main
+
+[Install]
+WantedBy=multi-user.target
