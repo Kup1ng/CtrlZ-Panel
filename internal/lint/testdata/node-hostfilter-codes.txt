@@ -1,0 +1,6 @@
+# A recorded copy: the lines of the Node's internal/agent/alert/alert.go that name a journal code of the packet filter check,
+# as of Node main da2af5c58d01208c09e9d997d4296ae51757ae4f. The repositories are separate, so nothing reads the Node's file.
+# At a sync with a newer Node replace the lines below with what `grep '"host_filter' internal/agent/alert/alert.go` prints
+# there; a code that is added or renamed then fails TestTechDocsPacketFilterJournalLinesAreTheNodes.
+	HostFilterUnread    = "host_filter_unread"    // the host's ruleset could not be read for several rounds: the fault host_filter stands for it (p6-ops 7.5)
+	HostFilterFound     = "host_filter_found"     // a packet filter of the host reaches the node; the line names the table and chain (p6-ops 7.5)
