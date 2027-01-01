@@ -1,0 +1,30 @@
+# How Ctrl Z works \{#how-it-works\}
+
+Every time an app on your phone or computer wants to open a site, it first asks DNS for the address of that name. Ctrl Z answers that question for you, and decides what the answer is.
+
+## Four things to know \{#four-things\}
+
+| Thing | What it is |
+|---|---|
+| **Profile** | A set of filters, services and rules, plus a few options. It says what is blocked and what is not. |
+| **Endpoint** | A device or a network that gets its DNS from Ctrl Z. It has its own addresses and uses one Profile, or two. |
+| **Client** | One device behind an Endpoint, which appears by itself after its first request, so you can see traffic per device. |
+| **Analytics** | What is remembered about the questions, set per Endpoint. |
+
+One Profile can serve many Endpoints, and changes to it reach all of them. Two kids' tablets can share one Profile, and your own laptop can have another.
+
+## What happens to a question \{#a-question\}
+
+1. The device asks the Endpoint, over an encrypted protocol or Plain DNS.
+2. Ctrl Z finds the Endpoint, and with it the Profile.
+3. The Profile decides, in this order: your rules, the Geo rules, the services, the filters, and last the Default Rule. The most specific domain wins inside a level.
+4. The answer is Block, Bypass or Redirect. See [Locations and Redirect](/docs/guide/locations-and-redirect).
+5. The question is counted or logged as the Analytics level of the Endpoint says.
+
+## Why more than one way to connect \{#ways\}
+
+Not every device speaks every protocol. A browser takes a DoH address, Android takes a host name, a smart TV takes only two numbers. [What each protocol shows the network](/docs/guide/protocols) says what you give up when you use Plain DNS, and [Plain DNS and how Ctrl Z knows it is you](/docs/guide/plain-dns-identity) says how Ctrl Z still finds your Endpoint then.
+
+## Where next \{#where-next\}
+
+[Quick start](/docs/guide/quick-start) takes you from nothing to a working device.
