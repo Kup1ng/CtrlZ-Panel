@@ -1,0 +1,36 @@
+# A site is blocked \{#a-site-is-blocked\}
+
+A filter can block a harmless site. Find out what blocked it first, then fix only that.
+
+## Find out what decided \{#find-out\}
+
+<Steps>
+
+1. Open **Domain test**, type the name, and choose the Endpoint.
+2. Read what decided: a filter, a service, a rule or the Default Rule. The name of the filter or the service is shown.
+3. For a request that already happened, look for the name in the **Activity log** and press **Test now**.
+
+</Steps>
+
+A site often uses more than one name, such as a name for pictures or a name for logging in. If the page loads but looks broken, a second name may be the one that is blocked. The Activity log lists them together.
+
+## Fix it \{#fix-it\}
+
+| What blocked it | What to do |
+|---|---|
+| A filter | Set that filter to a gentler mode, or switch it off. Or add a rule that sets the name to Bypass, which beats every filter and keeps the rest of the filter. |
+| A service | Change the action of the service, or remove it. For one name, a rule is quicker. |
+| A rule of yours | Edit or delete the rule. Check the expiry. |
+| The Default Rule | Change what the Default Rule does to undecided names. |
+
+To let one name through for a while, make a Bypass rule with an expiry.
+
+## People who use the block page \{#block-page\}
+
+If you turned on the branded block page, the people who meet a block can ask for it to be lifted. Their requests are in **Unblock requests** in the sidebar, and each one can be allowed for an hour, a day, a week or with no end. See [The block page and its root certificate](/docs/guide/block-page).
+
+## When it is not the filter \{#not-the-filter\}
+
+Set the Endpoint to Soft disabled for a minute. If the site still does not load, the cause is not your Profile: the site may be down, or the device may be using another DNS. See [Nothing loads](/docs/guide/nothing-loads).
+
+If you believe a filter is wrong, tell us from the Contact item of the Ctrl Z menu, with the domain. That is how the lists get better.
