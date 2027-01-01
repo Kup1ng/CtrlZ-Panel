@@ -18,3 +18,5 @@ export const DNS_ZONE: string;
 export const NODE_ADDRESSES: [string, string][];
 export function fixtureSql(base: string): string;
 export function fixtureArgs(options?: {envFile?: string}): string[];
+export const OWN_ADMIN_NAME: RegExp;
+export function ownAdminSql(name: string): string;

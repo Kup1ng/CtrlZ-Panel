@@ -415,13 +415,14 @@ stack_specs() {
 
 # 10f1. The real sign-ins above sent passwords, TOTP codes, SMS codes and cookies through Caddy and Next, and the flows sent a share
 # link's token in a path and an API token as a bearer. None of them may be in a log of the front tier (merge-r3-10). The values are
-# the ones the seed made, the codes the noop driver recorded, and the invite, share and API tokens the stack run wrote
-# (scripts/ci-web-leak-patterns.mjs). They go to grep through private files and only a count per container is printed, so a leak is
-# not copied into the CI log. A log that cannot be read, or is empty, fails the step: a scan of nothing is not a pass (merge-r4-8).
+# the ones the seed made, the codes the noop driver recorded, and what the stack run wrote: the invite, share and API tokens and the
+# secrets of the admins its specs made (scripts/ci-web-leak-patterns.mjs). They go to grep through private files and only a count per
+# container is printed, so a leak is not copied into the CI log. A log that cannot be read, or is empty, fails the step: a scan of
+# nothing is not a pass (merge-r4-8).
 front_log_scan() {
   E2E_SEED_FILE="$work/seed/seed.json"
   (umask 077; : > "$work/leak-fixed"; : > "$work/leak-regex"; : > "$work/front.log")
-  node scripts/ci-web-leak-patterns.mjs "$E2E_SEED_FILE" deploy/compose/e2e-out/noop.jsonl "$work/leak-fixed" "$work/leak-regex" deploy/compose/e2e-out/invite-tokens.txt deploy/compose/e2e-out/bearer-tokens.txt || fail "10f1: the patterns of the scan could not be made"
+  node scripts/ci-web-leak-patterns.mjs "$E2E_SEED_FILE" deploy/compose/e2e-out/noop.jsonl "$work/leak-fixed" "$work/leak-regex" deploy/compose/e2e-out/invite-tokens.txt deploy/compose/e2e-out/bearer-tokens.txt deploy/compose/e2e-out/admin-secrets.txt || fail "10f1: the patterns of the scan could not be made"
   for service in caddy web-panel web-admin; do
     web_compose logs --no-color --no-log-prefix "$service" > "$work/front.log" 2>&1 || fail "10f1: could not read the log of $service"
     [ -s "$work/front.log" ] || fail "10f1: the log of $service is empty, so the scan would prove nothing"

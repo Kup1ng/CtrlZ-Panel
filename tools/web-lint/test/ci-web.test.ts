@@ -185,6 +185,7 @@ describe("ci-web.sh step 10, the log scans (merge-r4-8)", () => {
     // D67: an invite is not texted, so its token is read from the file the stack spec writes, and the scan names it.
     expect(scan).toContain("deploy/compose/e2e-out/invite-tokens.txt");
     expect(scan).toContain("deploy/compose/e2e-out/bearer-tokens.txt");
+    expect(scan).toContain("deploy/compose/e2e-out/admin-secrets.txt");
     expect(scan, "no status of the log read may be dropped").not.toMatch(/logs [^\n]*\|\| true|logs [^\n]*\| grep/);
     expect(scan).toMatch(/grep -c -E -f "\$work\/leak-regex"/);
   });

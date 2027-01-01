@@ -162,6 +162,8 @@ sudo ctrlz bundle import FILE
 
 `bundle verify` reads a signed bundle and changes nothing. `bundle import` takes it in, as the install does for the bundles of the release.
 
+Before you add a node, [set the DNS zone](/docs/tech/dns-zone). That page gives the NS and glue records for your registrar.
+
 ## A new server for a restore \{#restore-server\}
 
 To prepare a new server that a restore will fill, run the same command with `--restore`. It prepares the host and the files, leaves the panel service off, and makes no key and no admin. The old keys come from the restore. See [Restore](/docs/tech/restore).

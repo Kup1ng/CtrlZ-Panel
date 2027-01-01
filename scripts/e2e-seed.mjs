@@ -20,6 +20,9 @@
 //   6. Creates one tenant user, then logs in as it at https://panel.localhost and sets its own
 //      password, so `session.stack.spec.ts` has a user that logs in with a phone and a password.
 //
+// With `--own-admin <name>` it does none of the above: on a seeded stack it makes a second admin with a one-time password, for the spec
+// of the first sign-in (apps/admin/e2e/admin-first-login.stack.spec.ts).
+//
 // Every value is generated per run and written to <dir>/seed.json (mode 0600). Nothing secret is
 // printed: stdout holds the path, stderr holds fixed messages (fixed rule 8).
 import {spawnSync} from "node:child_process";
@@ -49,6 +52,8 @@ export const NODE_ADDRESSES = [
 ];
 
 const ADMIN_USERNAME = "e2e-admin";
+// The name of an admin a spec makes for itself. It goes into a statement and an argument list, so the shape is closed.
+export const OWN_ADMIN_NAME = /^[a-z0-9-]{1,64}$/;
 const ADMIN_URL = "https://admin.localhost";
 const PANEL_URL = "https://panel.localhost";
 
@@ -172,8 +177,11 @@ function runReader(dir, name, image) {
   return run.stdout;
 }
 
-/** Step 1. The password reaches us only through the file, as AUTH 10.1 requires. */
-function bootstrapAdmin(dir, envFile) {
+/**
+ * Runs a ctrlz-admin verb that issues a one-time password, in a one-off container of `service`, and returns what it wrote. The password
+ * reaches us only through the file, as AUTH 10.1 requires.
+ */
+function issueOneTime(dir, envFile, service, verb, [flag, username]) {
   mkdirSync(dir, {recursive: true, mode: 0o700});
   // The container runs as 65532 and the root is read-only, so the mount must be writable by it. Only the folder
   // that is mounted is open to every user; it sits inside `dir`, which stays 0700, so on a shared host no other
@@ -182,13 +190,52 @@ function bootstrapAdmin(dir, envFile) {
   const drop = join(dir, "drop");
   mkdirSync(drop, {recursive: true, mode: 0o700});
   chmodSync(drop, 0o777);
-  const run = compose(["run", "--rm", "--no-deps", "-v", `${drop}:/out`, "admin", "ctrlz-admin", "bootstrap", "--username", ADMIN_USERNAME, "--out-file", "/out/otp"], envFile);
-  if (run.status !== 0) throw new Error(`bootstrap failed: ${describeRun(run)} (a missing --env-file or secrets directory, or an admin that already exists: bring the stack down with -v first)`);
+  const run = compose(["run", "--rm", "--no-deps", "-v", `${drop}:/out`, service, "ctrlz-admin", verb, flag, username, "--out-file", "/out/otp"], envFile);
+  if (run.status !== 0) throw new Error(`${verb} failed: ${describeRun(run)} (a missing --env-file or secrets directory, or for bootstrap an admin that already exists: bring the stack down with -v first)`);
   const text = readContainerFile(drop, "otp");
   const m = /one-time password:\s*(\S+)/.exec(text);
   rmSync(join(drop, "otp"), {force: true});
-  if (!m) throw new Error("the bootstrap file holds no one-time password");
+  if (!m) throw new Error(`the ${verb} file holds no one-time password`);
   return m[1];
+}
+
+/** Step 1. */
+const bootstrapAdmin = (dir, envFile) => issueOneTime(dir, envFile, "admin", "bootstrap", ["--username", ADMIN_USERNAME]);
+
+/**
+ * The row of an admin of its own. No product route makes a second admin and `bootstrap` refuses once one exists, so the row is made by hand
+ * and holds no usable hash: nothing signs in with it until the product's own reset gives it a one-time password.
+ */
+export function ownAdminSql(name) {
+  if (!OWN_ADMIN_NAME.test(name)) throw new Error("the admin name is lower case letters, digits and hyphens");
+  return `INSERT INTO ctrlz.admin_users (username, password_hash) VALUES ('${name}', '-') ON CONFLICT (username) DO NOTHING;`;
+}
+
+/** psql with one script on standard input. */
+function runSql(input, envFile, what) {
+  const run = spawnSync("docker", fixtureArgs({envFile}), {encoding: "utf8", input});
+  if (run.status !== 0) throw new Error(`${what}: ${describeRun(run)}`);
+}
+
+/**
+ * A second admin in the state a fresh install leaves its first one: a console one-time password and no authenticator. `reset-totp` in the
+ * `admin-cli` service is what the host tool of an install runs (`sudo ctrlz admin reset-totp`), and it also forgets the authenticator an
+ * earlier run enrolled. A reset leaves a notice for the admin that a bootstrap does not, so it is taken away. The password is written to
+ * `<out>/one-time-password` (mode 0600) and printed nowhere.
+ */
+function ownAdmin(name, out, envFile) {
+  mkdirSync(out, {recursive: true, mode: 0o700});
+  const work = mkdtempSync(join(tmpdir(), "ctrlz-e2e-own-"));
+  try {
+    runSql(ownAdminSql(name), envFile, "the row of the admin");
+    const oneTime = issueOneTime(work, envFile, "admin-cli", "reset-totp", ["--user", name]);
+    runSql(`UPDATE ctrlz.admin_users SET pending_notice = NULL WHERE username = '${name}';`, envFile, "the notice of the reset");
+    const file = join(out, "one-time-password");
+    writeFileSync(file, oneTime, {mode: 0o600});
+    return file;
+  } finally {
+    rmSync(work, {recursive: true, force: true});
+  }
 }
 
 /** The fixture file as it is, then one address per node: the file is also what the Go test of the fixture applies, which wants no address. */
@@ -203,9 +250,7 @@ export function fixtureArgs({envFile} = {}) {
 }
 
 function applyFixture(envFile) {
-  const input = fixtureSql(readFileSync(join(composeDir, "dev-locations.sql"), "utf8"));
-  const run = spawnSync("docker", fixtureArgs({envFile}), {encoding: "utf8", input});
-  if (run.status !== 0) throw new Error(`location fixture: ${describeRun(run)}`);
+  runSql(fixtureSql(readFileSync(join(composeDir, "dev-locations.sql"), "utf8")), envFile, "location fixture");
 }
 
 /** Caddy's local CA, read from its volume so HTTPS can be verified instead of switched off. */
@@ -383,12 +428,15 @@ const flag = (name) => {
 async function main() {
   const out = flag("--out");
   const envFile = flag("--env-file");
+  const own = flag("--own-admin");
   if (!out) {
-    console.error("usage: node scripts/e2e-seed.mjs --out <private directory> [--env-file <the stack's env file>]");
+    console.error("usage: node scripts/e2e-seed.mjs --out <private directory> [--env-file <the stack's env file>] [--own-admin <name>]");
     process.exit(2);
   }
   try {
-    console.log(await seed(resolve(out), envFile ? resolve(envFile) : undefined));
+    const env = envFile ? resolve(envFile) : undefined;
+    // With --own-admin nothing is seeded: a spec asks a seeded stack for an admin of its own.
+    console.log(own === undefined ? await seed(resolve(out), env) : ownAdmin(own, resolve(out), env));
   } catch (e) {
     // The message names a step and a status, never a value.
     console.error(`e2e-seed: ${e instanceof Error ? e.message : "failed"}`);

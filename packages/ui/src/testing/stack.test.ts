@@ -1,10 +1,10 @@
-import {mkdtempSync, readFileSync, rmSync} from "node:fs";
+import {existsSync, mkdtempSync, readFileSync, rmSync} from "node:fs";
 import {tmpdir} from "node:os";
 import {join} from "node:path";
 
 import {afterEach, describe, expect, it} from "vitest";
 
-import {composeArgs, hideSecrets, opsRecordArgs, opsTime, psqlArgs, randomPhone, recordBearer, runOpsRecord, runPsql, strongPassword, totp, withoutSecrets} from "./stack.ts";
+import {composeArgs, hideSecrets, opsRecordArgs, opsTime, psqlArgs, randomPhone, recordAdminSecret, recordBearer, runOpsRecord, runPsql, strongPassword, totp, withoutSecrets} from "./stack.ts";
 
 // The parts of the shared helpers of the P7 stack specs that run without Docker. The calls themselves (a sign-in through Caddy, a statement in the stack's
 // Postgres) run only on the stack, in step 10f of scripts/ci-web.sh.
@@ -125,6 +125,19 @@ describe("the live secrets of a stack spec", () => {
       recordBearer("first", dir);
       recordBearer(token, dir);
       expect(readFileSync(join(dir, "bearer-tokens.txt"), "utf8")).toBe(`first\n${token}\n`);
+    } finally {
+      rmSync(dir, {recursive: true, force: true});
+    }
+  });
+
+  // Catches: an admin's secret written among the bearers, where it would stand in for the share and API tokens of the run.
+  it("keeps the secrets of an admin in a file of their own", () => {
+    const dir = mkdtempSync(join(tmpdir(), "ctrlz-admin-secret-"));
+    try {
+      recordAdminSecret("first", dir);
+      recordAdminSecret(token, dir);
+      expect(readFileSync(join(dir, "admin-secrets.txt"), "utf8")).toBe(`first\n${token}\n`);
+      expect(existsSync(join(dir, "bearer-tokens.txt"))).toBe(false);
     } finally {
       rmSync(dir, {recursive: true, force: true});
     }

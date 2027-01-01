@@ -4,9 +4,10 @@
 // ones the noop SMS driver recorded (the codes of the login, the reset and the invite's registration, and the numbers they went to). An invite is
 // never sent by SMS (D67), so its token is not in the noop file: the stack spec writes each token it makes to a file of its own, and the token itself
 // is a pattern, whole and by its first forty characters (a log line may cut it). A share link's token, which is part of a path, and an API token,
-// which is a bearer, are written the same way to a second file (packages/ui/src/testing/stack.ts, recordBearer).
+// which is a bearer, are written the same way to a second file (packages/ui/src/testing/stack.ts, recordBearer). The secrets of an admin that a spec
+// made itself go to a third (recordAdminSecret): they are searched for as the rest is, but are no proof that a share or API token was watched.
 //
-//   node scripts/ci-web-leak-patterns.mjs <seed.json> <noop.jsonl> <fixed-out> <regex-out> <invite-tokens.txt> <bearer-tokens.txt>
+//   node scripts/ci-web-leak-patterns.mjs <seed.json> <noop.jsonl> <fixed-out> <regex-out> <invite-tokens.txt> <bearer-tokens.txt> <admin-secrets.txt>
 //
 // Two files are written, mode 0600, one pattern per line, and nothing is printed: `fixed-out` is for `grep -F` and `regex-out` for `grep -E`.
 // The shell reads them with grep and prints a count only, so a leak is never copied into the CI log (fixed rule 8).
@@ -28,10 +29,10 @@ export const asToken = (value) => `(^|[^0-9A-Za-z.])${escapeRegex(value)}([^0-9A
 export const TOKEN_HEAD = 40;
 
 /**
- * `seed` is the parsed seed.json, `noopText` the text of the noop driver's file (one JSON record per line), `tokensText` the invite tokens and
- * `bearerText` the share and API tokens, one per line.
+ * `seed` is the parsed seed.json, `noopText` the text of the noop driver's file (one JSON record per line), `tokensText` the invite tokens,
+ * `bearerText` the share and API tokens and `adminText` the secrets of the admins that the specs made, one per line.
  */
-export function leakPatterns(seed, noopText, tokensText = "", bearerText = "") {
+export function leakPatterns(seed, noopText, tokensText = "", bearerText = "", adminText = "") {
   const fixed = new Set();
   const regex = new Set();
   for (const value of [phoneTail(seed.user?.phone ?? ""), seed.user?.password, seed.admin?.password, seed.admin?.totp_secret, "Authorization", "Cookie"]) {
@@ -61,13 +62,15 @@ export function leakPatterns(seed, noopText, tokensText = "", bearerText = "") {
   };
   const tokens = addTokens(tokensText);
   const bearers = addTokens(bearerText);
+  // Not counted: with them in `bearers`, that count could not reach zero and a run with no share or API token would pass.
+  addTokens(adminText);
   return {fixed: [...fixed].filter((v) => v.length > 0), regex: [...regex], records, tokens, bearers};
 }
 
 function main() {
-  const [seedFile, noopFile, fixedOut, regexOut, tokensFile, bearerFile] = process.argv.slice(2);
-  if (!seedFile || !noopFile || !fixedOut || !regexOut || !tokensFile || !bearerFile) {
-    console.error("usage: node scripts/ci-web-leak-patterns.mjs <seed.json> <noop.jsonl> <fixed-out> <regex-out> <invite-tokens.txt> <bearer-tokens.txt>");
+  const [seedFile, noopFile, fixedOut, regexOut, tokensFile, bearerFile, adminFile] = process.argv.slice(2);
+  if (!seedFile || !noopFile || !fixedOut || !regexOut || !tokensFile || !bearerFile || !adminFile) {
+    console.error("usage: node scripts/ci-web-leak-patterns.mjs <seed.json> <noop.jsonl> <fixed-out> <regex-out> <invite-tokens.txt> <bearer-tokens.txt> <admin-secrets.txt>");
     process.exit(2);
   }
   const read = (file) => (existsSync(file) ? readFileSync(file, "utf8") : "");
@@ -76,6 +79,7 @@ function main() {
     readFileSync(noopFile, "utf8"),
     read(tokensFile),
     read(bearerFile),
+    read(adminFile),
   );
   // A scan with no SMS record has no code to look for: the sign-in flows sent some, so an empty file means the scan is blind.
   if (records === 0) {

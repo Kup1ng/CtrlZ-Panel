@@ -14,6 +14,7 @@ import {
   generatePassword,
   generatePhone,
   NODE_ADDRESSES,
+  ownAdminSql,
   PROJECT,
   readContainerFile,
   readerImage,
@@ -181,5 +182,13 @@ describe("the location fixture of the seed", () => {
     expect(STACK_ZONE).toBe(DNS_ZONE);
     expect([...STACK_DNS]).toEqual(NODE_ADDRESSES.map(([, ip]) => ip));
     expect(DNS_ZONE).toMatch(/^dns\.[a-z0-9-]+\.test$/);
+  });
+});
+
+describe("the admin of its own that a spec asks for", () => {
+  // Catches: a name that could end the quoted literal of the statement, or an upsert that would overwrite the row of another admin.
+  it("takes a plain name only and never changes a row that is there", () => {
+    expect(ownAdminSql("e2e-first-admin")).toBe("INSERT INTO ctrlz.admin_users (username, password_hash) VALUES ('e2e-first-admin', '-') ON CONFLICT (username) DO NOTHING;");
+    for (const bad of ["", "a b", "x';--", "A", "a".repeat(65)]) expect(() => ownAdminSql(bad), bad).toThrow();
   });
 });

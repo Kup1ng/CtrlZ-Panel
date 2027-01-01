@@ -1,10 +1,10 @@
-import {createHmac} from "node:crypto";
 import {spawnSync} from "node:child_process";
 import {readFileSync} from "node:fs";
 import {resolve} from "node:path";
 
 import type {APIRequestContext, BrowserContext, Page} from "@playwright/test";
 import {expect, test} from "@ctrlz/ui/testing/guard.ts";
+import {nextCode} from "@ctrlz/ui/testing/stack.ts";
 
 import {adm, errText, nodesText} from "./admin-support.ts";
 
@@ -29,27 +29,11 @@ const seed = ((): Seed => {
   return JSON.parse(readFileSync(file, "utf8")) as Seed;
 })();
 
-/** RFC 6238, SHA-1, 6 digits, 30 seconds: what the authenticator app does. */
-function totp(secretBase32: string, at = Date.now()): string {
-  const alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
-  let bits = "";
-  for (const ch of secretBase32.replace(/=+$/, "").replace(/\s/g, "").toUpperCase()) bits += alphabet.indexOf(ch).toString(2).padStart(5, "0");
-  const key = Buffer.from((bits.match(/.{8}/g) ?? []).map((b) => parseInt(b, 2)));
-  const counter = Buffer.alloc(8);
-  counter.writeBigUInt64BE(BigInt(Math.floor(at / 30_000)));
-  const mac = createHmac("sha1", key).update(counter).digest();
-  const offset = mac[mac.length - 1]! & 0xf;
-  return String((mac.readUInt32BE(offset) & 0x7fffffff) % 1_000_000).padStart(6, "0");
-}
-
-let lastStep = Math.floor(Date.now() / 30_000);
-
-/** Waits until the clock is in a step that no code of this run has used, and returns that step's code. */
-async function nextStep(): Promise<string> {
-  while (Math.floor(Date.now() / 30_000) <= lastStep) await new Promise((resolve) => setTimeout(resolve, 500));
-  lastStep = Math.floor(Date.now() / 30_000);
-  return totp(seed.admin.totp_secret);
-}
+/**
+ * A code of a step that no code of this run has used. The counter is the shared one of `testing/stack.ts`: every spec of this app runs in one
+ * worker, so with a count of its own this file would spend a step that the next file takes for unused.
+ */
+const nextStep = () => nextCode(seed.admin.totp_secret);
 
 async function apiLogin(request: APIRequestContext) {
   const response = await request.post("/api/v1/auth/login", {data: {username: seed.admin.username, password: seed.admin.password, totp_code: await nextStep()}});

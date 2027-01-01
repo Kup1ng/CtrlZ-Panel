@@ -234,7 +234,7 @@ var (
 		`^node scripts/e2e-seed\.mjs `,
 		`^panel pnpm stack exec playwright test$`,
 		`^admin pnpm stack exec playwright test$`,
-		`^node scripts/ci-web-leak-patterns\.mjs .* deploy/compose/e2e-out/invite-tokens\.txt deploy/compose/e2e-out/bearer-tokens\.txt$`,
+		`^node scripts/ci-web-leak-patterns\.mjs .* deploy/compose/e2e-out/invite-tokens\.txt deploy/compose/e2e-out/bearer-tokens\.txt deploy/compose/e2e-out/admin-secrets\.txt$`,
 		` logs --no-color --no-log-prefix caddy$`,
 		` logs --no-color --no-log-prefix web-panel$`,
 		` logs --no-color --no-log-prefix web-admin$`,

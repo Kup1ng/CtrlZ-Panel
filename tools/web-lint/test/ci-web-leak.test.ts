@@ -1,5 +1,5 @@
 import {spawnSync} from "node:child_process";
-import {existsSync, mkdtempSync, rmSync, writeFileSync} from "node:fs";
+import {existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync} from "node:fs";
 import {tmpdir} from "node:os";
 import {join} from "node:path";
 import {fileURLToPath} from "node:url";
@@ -103,7 +103,8 @@ describe("the share and API tokens of the run", () => {
         return join(dir, name);
       };
       const args = [file("seed.json", JSON.stringify(seed)), file("noop.jsonl", noop), join(dir, "fixed"), join(dir, "regex"), file("invite.txt", "i".repeat(140))];
-      const run = (bearer: string) => spawnSync(process.execPath, [script, ...args, bearer], {encoding: "utf8"});
+      // No admin secrets: the file is absent until a spec makes an admin of its own.
+      const run = (bearer: string) => spawnSync(process.execPath, [script, ...args, bearer, join(dir, "no-admin.txt")], {encoding: "utf8"});
       for (const bearer of [join(dir, "absent.txt"), file("empty.txt", "\n")]) {
         const refused = run(bearer);
         expect(refused.status, bearer).toBe(1);
@@ -111,6 +112,35 @@ describe("the share and API tokens of the run", () => {
         expect(existsSync(join(dir, "fixed"))).toBe(false);
       }
       expect(run(file("bearer.txt", `${share}\n`)).status).toBe(0);
+    } finally {
+      rmSync(dir, {recursive: true, force: true});
+    }
+  });
+
+  // Catches: an admin's secrets counted as bearers, so that a run with no share or API token passes; or the third file not read.
+  it("is still refused when only the secrets of an admin were recorded, and those are searched for once it passes", () => {
+    const admin = "Admin-fixture_".repeat(2);
+    const found = leakPatterns(seed, noop, "", "", `${admin}\n`);
+    expect(found.bearers).toBe(0);
+    expect(found.tokens).toBe(0);
+    expect(found.fixed).toContain(admin);
+
+    const script = fileURLToPath(new URL("../../../scripts/ci-web-leak-patterns.mjs", import.meta.url));
+    const dir = mkdtempSync(join(tmpdir(), "ctrlz-leak-"));
+    try {
+      const file = (name: string, text: string) => {
+        writeFileSync(join(dir, name), text);
+        return join(dir, name);
+      };
+      const args = [file("seed.json", JSON.stringify(seed)), file("noop.jsonl", noop), join(dir, "fixed"), join(dir, "regex"), file("invite.txt", "i".repeat(140))];
+      const adminFile = file("admin.txt", `${admin}\n`);
+      const run = (bearer: string) => spawnSync(process.execPath, [script, ...args, bearer, adminFile], {encoding: "utf8"});
+      const refused = run(file("empty.txt", ""));
+      expect(refused.status).toBe(1);
+      expect(refused.stderr).toContain("no share or API token");
+      expect(existsSync(join(dir, "fixed"))).toBe(false);
+      expect(run(file("bearer.txt", `${share}\n`)).status).toBe(0);
+      expect(readFileSync(join(dir, "fixed"), "utf8")).toContain(`${admin}\n`);
     } finally {
       rmSync(dir, {recursive: true, force: true});
     }

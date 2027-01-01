@@ -108,7 +108,7 @@
     "done": {
       "title": "You are all set",
       "subtitle": "Your password and authenticator are in place.",
-      "go": "Go to Users"
+      "go": "Go to Overview"
     }
   },
   "password": {

@@ -44,6 +44,14 @@ export function recordBearer(token: string, dir = process.env.E2E_NOOP_DIR ?? re
   appendFileSync(join(dir, "bearer-tokens.txt"), `${token}\n`, {mode: 0o600});
 }
 
+/**
+ * Writes a secret of an admin that a stack spec made itself (a password, a TOTP key) for the same scan. A file of its own, because the scan takes
+ * the lines of bearer-tokens.txt as the proof that the share and API tokens of the run are watched.
+ */
+export function recordAdminSecret(secret: string, dir = process.env.E2E_NOOP_DIR ?? resolve("../../deploy/compose/e2e-out")): void {
+  appendFileSync(join(dir, "admin-secrets.txt"), `${secret}\n`, {mode: 0o600});
+}
+
 /** How much of a secret is enough to know a cut-off copy of it: Playwright shortens long addresses in its call logs. */
 const SECRET_HEAD = 8;
 
@@ -89,11 +97,12 @@ export function totp(secretBase32: string, at = Date.now()): string {
   return String((mac.readUInt32BE(offset) & 0x7fffffff) % 1_000_000).padStart(6, "0");
 }
 
-// A code is good for one 30 second step (AUTH 10.2: a spent step is `totp_step_reused`). The first code of a file waits for the step after the one the file was
-// loaded in, since the file before it may have spent that one, and every later code waits for a step of its own.
+// A code is good for one 30 second step (AUTH 10.2: a spent step is `totp_step_reused`). The first code of a worker waits for the step after the one
+// this module was loaded in, since the process before it may have spent that one, and every later code waits for a step of its own. Playwright loads the module once for
+// all files of a worker, so the count holds across them as long as every spec takes its codes here.
 let lastStep = Math.floor(Date.now() / 30_000);
 
-/** Waits for a step that no code of this file has used, and returns that step's code. A test that calls it sets a timeout with room for the wait. */
+/** Waits for a step that no code of this worker has used, and returns that step's code. A test that calls it sets a timeout with room for the wait. */
 export async function nextCode(secretBase32: string): Promise<string> {
   while (Math.floor(Date.now() / 30_000) <= lastStep) await new Promise((done) => setTimeout(done, 500));
   lastStep = Math.floor(Date.now() / 30_000);

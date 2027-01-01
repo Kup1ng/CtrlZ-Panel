@@ -297,11 +297,17 @@ func TestTechDocsInstallFlagTableIsTheCode(t *testing.T) {
 }
 
 // Mutations caught: a message of the setup or of the certificate card is reworded and the page keeps the old one; the setup card
-// is headed by another message; the page loses what a panel with no node bundle means for the first admin, or the number of it.
+// is headed by another message; the certificate card of a web host goes back to saying another state than the page does; the page
+// loses what a panel with no node bundle means for the first admin, or the number of it.
 func TestTechDocsFirstLoginNamesWhatTheAdminSees(t *testing.T) {
 	flow := slurp(t, filepath.Join(repoRoot(t), "packages", "ui", "src", "admin", "auth", "SetupFlow.tsx"))
 	if !strings.Contains(flow, "<AuthCard title={t(`setup.${step}.title`)}") {
 		t.Fatal("SetupFlow.tsx no longer heads the card of a step with setup.<step>.title: read what it shows and fix the pages")
+	}
+	// A card of the panel or admin host never says "private CA": the page must quote what that card says instead.
+	card := slurp(t, filepath.Join(repoRoot(t), "packages", "ui", "src", "admin", "certificates", "CertCard.tsx"))
+	if !strings.Contains(card, `webKind && state === "private_ca" ? "none" : state`) {
+		t.Fatal("CertCard.tsx no longer shows the state none for a web host with no certificate: read what it shows and fix the pages")
 	}
 	noNode := strconv.Itoa(intConsts(t, "internal/hostops/install.go")["InstallNoNode"])
 	for _, lang := range []string{"en", "fa"} {
@@ -326,14 +332,15 @@ func TestTechDocsFirstLoginNamesWhatTheAdminSees(t *testing.T) {
 		}
 		signIn := pageSection(t, lang, "first-login", "first-sign-in")
 		for _, path := range [][]string{
-			{"setup", "password", "title"}, {"setup", "totp", "title"}, {"setup", "totp", "submit"}, {"setup", "done", "title"}, {"setup", "done", "go"},
+			{"login", "submit"}, {"setup", "password", "title"}, {"setup", "password", "submit"}, {"setup", "totp", "title"}, {"setup", "totp", "submit"},
+			{"setup", "done", "title"}, {"setup", "done", "go"},
 		} {
 			if m := message("admin.json", path...); !strings.Contains(signIn, m) {
 				t.Errorf("%s: the sign-in steps do not say %q (%v)", lang, m, path)
 			}
 		}
 		before := pageSection(t, lang, "first-login", "before-sign-in")
-		for _, path := range [][]string{{"certs", "cards", "admin", "title"}, {"certs", "state", "private_ca"}} {
+		for _, path := range [][]string{{"certs", "cards", "admin", "title"}, {"certs", "state", "none"}} {
 			if m := message("ops.json", path...); !strings.Contains(before, m) {
 				t.Errorf("%s: the warning section does not say %q (%v)", lang, m, path)
 			}

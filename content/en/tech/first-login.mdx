@@ -42,22 +42,24 @@ The issuer starts with `Caddy Local Authority`. Some browsers show the fingerpri
 
 If all three are right, continue past the warning. If one is not, close the page. The panel address warns in the same way.
 
-After you sign in, the [Certificates page](/certificates) of the admin app shows "Private CA" on the Admin host card. The warning stays until the server has a public certificate for this host: the panel can issue one itself, or you can upload one. [Certificates](/docs/tech/certificates#web-hosts) has the steps for both.
+The warning stays until the server has a public certificate for this host: the panel can issue one itself, or you can upload one. [Certificates](/docs/tech/certificates#web-hosts) has the steps for both. The [Certificates page](/certificates) of the admin app has an "Admin host" card once you have saved the admin host on the [Domain page](/domain), together with the DNS zone. While there is no certificate for the host, the card says "No certificate here".
 
 ## The first sign-in \{#first-sign-in\}
 
 <Steps>
 
 1. Open the admin address, the host you gave with `--admin-host`. You land on the [sign-in page](/login).
-2. Type the username and the one-time password. Leave the authenticator field empty this first time.
-3. The page "Choose your password" opens. It is the Password step of the account setup. Type the one-time password once more, then a new password of at least 14 characters. The one-time password works for 24 hours.
-4. The page "Connect an authenticator" comes next. Scan the QR code with an authenticator app, or type the key into it. Type the six-digit code the app shows, then press Turn on.
-5. The last page says "You are all set". Press "Go to Users".
+2. Type the username and the one-time password. Leave the authenticator field empty this first time, and press "Sign in".
+3. The page "Choose your password" opens. It is the Password step of the account setup. Type the one-time password once more, then a new password of at least 14 characters that is hard to guess, and press "Set password". The one-time password works for 24 hours.
+4. The page "Connect an authenticator" comes next. Scan the QR code with an authenticator app, or type the key into it. Type the six-digit code the app shows. The sixth digit sends it, and "Turn on" does the same.
+5. The last page says "You are all set". Press "Go to Overview", and the Overview page opens.
 
 </Steps>
 
+Connect the authenticator right after you choose the password. Until it is connected, the new password works for one hour only: after that the sign-in refuses it, and `sudo ctrlz admin reset-password --user NAME` gives a new one-time password.
+
 <Note>
-  An admin has no recovery codes. If the authenticator is lost, the person who runs the server resets it, as the next part says.
+  An admin has no recovery codes. If the authenticator is lost, the person who runs the server resets it, as [the last part of this page](#lost) says.
 </Note>
 
 ## Next \{#next\}
@@ -74,7 +76,7 @@ sudo ctrlz admin reset-totp --user X
 sudo ctrlz admin unlock --user X
 ```
 
-- `reset-password --user X` gives that admin a new one-time password, valid 24 hours. The old password stops working, every session of that admin ends, and the login lock is cleared.
+- `reset-password --user X` gives that admin a new one-time password, valid 24 hours. The old password stops working, every session of that admin ends, and the login lock is cleared. The authenticator stays: sign in with the one-time password and a code from it, then choose a new password.
 - `reset-totp --user X` does the same and also forgets the authenticator, so the next sign-in goes through the setup again.
 - `unlock --user X` clears the login lock of that admin and changes nothing else.
 - A file of a reset that is still there after 25 hours is removed by the next `sudo ctrlz admin` command of any kind. `/run` is held in memory, so the file is gone after a reboot: run the reset again. A one-off container that a cut command left behind is removed by the next command too. `sudo ctrlz doctor` and `sudo ctrlz status` show how many password files and unfinished run folders are left, and the age of the files, never a password.

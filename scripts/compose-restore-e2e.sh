@@ -4,8 +4,12 @@
 # afterwards. It then damages the database and takes the documented way back (content/*/tech/restore.mdx): the end of the WAL,
 # then the time. Last it plays a new server that has nothing of the old one but a copy of the repository, and takes the same way
 # there, once as the restore guide says and once as the compromise guide says for a stolen server (--last), and ends by starting
-# the repository again with `backup init --new` and restoring from the new one. The fake runners of the Go tests cannot prove what this does: the verbs of host-backup.sh and
-# host-rehearsal.sh, a recovery PostgreSQL that starts, the WAL feeder through its bind mount, the promotion at a point in time,
+# the repository again with `backup init --new` and restoring from the new one. The copy of the new server is the one the off-site
+# pull of p7-admin-ops 9.5 makes, from a second root directory over a real sshd on the loopback address; the pull is cut once and
+# run again, and the pull key is tried for what it must refuse. Then `restore tenant` (9.9) brings back what one customer removed,
+# and that customer's purged account (--undo-erasure), while a second customer is compared row by row and in what the API answers.
+# The fake runners of the Go tests cannot prove what this does: the verbs of host-backup.sh and host-rehearsal.sh, the gate, rrsync
+# and rsync of the pull, a recovery PostgreSQL that starts, the WAL feeder through its bind mount, the promotion at a point in time,
 # the replay of the facts and the end test of the stack. It ends with the key commands of the host (p7-admin-ops 10.10.9): `keys
 # status`, `rekey` and `keys declare-lost` on the running stack, whose verbs, one-off containers, database logins and recreated
 # services no fake can prove.
@@ -15,7 +19,7 @@
 # /var/backups/ctrlz and the Compose project `ctrlz`, so it runs only on a throw-away CI runner and refuses a machine that has
 # any of them.
 #
-#   CTRLZ_CI=1 sh scripts/compose-restore-e2e.sh    after ctrlz/panel:dev is built; needs Go, Node and sudo; Ubuntu 24.04
+#   CTRLZ_CI=1 sh scripts/compose-restore-e2e.sh    after ctrlz/panel:dev is built; needs Go, Node, sudo, sshd and rsync; Ubuntu 24.04
 set -eu
 fail() { echo "restore-e2e: $*" >&2; exit 1; }
 [ "${CTRLZ_CI:-}" = 1 ] || fail "only on a CI runner (CTRLZ_CI=1): it writes /opt/ctrlz, /etc/ctrlz, /srv/ctrlz and /var/backups/ctrlz"
@@ -31,6 +35,11 @@ fi
 bin=${CTRLZ_E2E_BIN:?start it as the CI user, not as root: it builds its tools first}
 image=${CTRLZ_IMAGE:-ctrlz/panel:dev}
 command -v node >/dev/null 2>&1 || fail "node is not on the PATH"
+# The off-site pull runs against a real sshd of the runner with the rsync of the distribution; both are asked for before the long part.
+for p in ssh rsync rrsync; do
+  command -v "$p" >/dev/null 2>&1 || fail "$p is not on the PATH"
+done
+[ -x /usr/sbin/sshd ] || fail "there is no /usr/sbin/sshd"
 docker image inspect "$image" >/dev/null 2>&1 || fail "image $image not found; build it first"
 
 for p in /etc/ctrlz/compose.env /opt/ctrlz /srv/ctrlz/secrets /var/backups/ctrlz /var/lib/ctrlz-ops /usr/local/sbin/ctrlz; do
@@ -47,6 +56,9 @@ work=$(mktemp -d /root/ctrlz-restore-e2e.XXXXXX)
 # The pinned busybox of the Compose file, the one place that names it (compose-smoke.sh does the same).
 bb=$(awk '/^  caddy-init:/ {f=1; next} f && /^    image:/ {print $2; exit}' deploy/compose/docker-compose.yml)
 [ -n "$bb" ] || fail "the Compose file has no image for caddy-init"
+machine2=$work/machine2
+relay=
+sshunits=
 
 dc() { docker compose -f "$cur/deploy/compose/docker-compose.yml" -f "$cur/deploy/compose/release.yml" --env-file /etc/ctrlz/compose.env "$@"; }
 # A log line may name a one-time password's shape; it is masked, as compose-smoke.sh masks it.
@@ -58,6 +70,11 @@ cleanup() {
     dc logs --no-color --tail 40 api admin worker hub postgres 2>&1 | mask >&2 || true
   fi
   umount /var/backups/ctrlz/repo >/dev/null 2>&1 || true
+  [ -z "$relay" ] || kill "$relay" >/dev/null 2>&1 || true
+  [ ! -s "$work/sshd.pid" ] || kill "$(cat "$work/sshd.pid")" >/dev/null 2>&1 || true
+  umount "$machine2" >/dev/null 2>&1 || true
+  # What listened on port 22 before the test's sshd took it: a throw-away machine may be one that is reached over SSH alone.
+  [ -z "$sshunits" ] || systemctl start $sshunits >/dev/null 2>&1 || true
   if [ -e "$cur" ]; then
     docker rm -f ctrlz-restore ctrlz-scratch ctrlz-rehearsal >/dev/null 2>&1 || true
     dc down -v --remove-orphans >/dev/null 2>&1 || true
@@ -168,9 +185,15 @@ echo "restore-e2e: backups"
 "$h" backup init --recipients "$work/keys/recipients.txt" >"$work/init.log"
 # A new server has no key of its own: the owner brings verify.pub, the line `backup init` printed.
 tail -n +2 "$work/init.log" >"$work/verify.pub"
-# The off-site copy is set up, so that a restore must leave the repository readable by its account (9.5).
-ssh-keygen -q -t ed25519 -N '' -C e2e -f "$work/pull"
-"$h" backup allow-pull --from 127.0.0.1 --key "$work/pull.pub"
+# The off-site copy is set up as content/*/tech/backup.mdx says, so that a restore must leave the repository readable by its account (9.5).
+# The second machine is a root directory of its own, which holds its key, the pinned host key of the server, the verify key and the copy.
+# It is a tmpfs because a pull stops under 20 percent of free disk, and a hosted runner's disk can be fuller than that.
+mkdir -m 0700 "$machine2"
+mount -t tmpfs -o size=1g,mode=0700 tmpfs "$machine2"
+mkdir -m 0700 "$machine2/.ssh"
+ssh-keygen -q -t ed25519 -N '' -C e2e -f "$machine2/.ssh/ctrlz-pull"
+install -m 0644 "$work/verify.pub" "$machine2/verify.pub"
+"$h" backup allow-pull --from 127.0.0.1 --key "$machine2/.ssh/ctrlz-pull.pub"
 "$h" backup run wal
 "$h" backup run base
 "$h" backup run clickhouse
@@ -336,7 +359,124 @@ done
 "$h" backup run wal
 "$h" backup run base
 archive
-cp -a /var/backups/ctrlz/repo "$work/offsite"
+
+# The copy that the new server gets is made by the product's own pull (p7-admin-ops 9.5), over a real sshd on the loopback address with
+# the key restricted as `backup allow-pull` wrote it. Only a real sshd, rrsync and rsync show that the forced command serves what the pull
+# asks for, that the account can read every object the runs wrote, and that the gate refuses the rest.
+echo "restore-e2e: the off-site pull"
+authorized=/var/lib/ctrlz-pull/.ssh/authorized_keys
+ack=/var/lib/ctrlz-pull/state/ack
+want 1 "$(wc -l <"$authorized")" "the lines of authorized_keys"
+grep -q '^restrict,from="127\.0\.0\.1",command="/usr/local/lib/ctrlz/pull-gate\.sh" ssh-ed25519 ' "$authorized" \
+  || fail "the key line of the pull account is not restrict, from= and the gate"
+# The pull has no port option, so the test's sshd takes port 22; a system sshd is stopped, which a throw-away runner can afford.
+for u in ssh.socket ssh.service; do if systemctl is-active --quiet "$u"; then sshunits="$sshunits $u"; fi; done
+systemctl stop ssh.socket ssh.service >/dev/null 2>&1 || true
+[ -z "$(ss -Htln 'sport = :22')" ] || fail "port 22 is taken, so the test's sshd cannot have it"
+ssh-keygen -A >/dev/null
+mkdir -p /run/sshd
+cat >"$work/sshd_config" <<EOF
+Port 22
+ListenAddress 127.0.0.1
+HostKey /etc/ssh/ssh_host_ed25519_key
+PidFile $work/sshd.pid
+UsePAM yes
+PasswordAuthentication no
+KbdInteractiveAuthentication no
+EOF
+/usr/sbin/sshd -f "$work/sshd_config" -E "$work/sshd.log"
+# Between the pull machine and sshd stands a relay that cuts the line once, in the middle of the objects (restore-e2e-relay.mjs).
+node "$here/scripts/restore-e2e-relay.mjs" 127.0.0.4 127.0.0.1 1048576 "$machine2/cut" >"$work/relay.log" 2>&1 &
+relay=$!
+i=0
+until grep -q '^ready' "$work/relay.log" && [ -s "$work/sshd.pid" ] && [ -n "$(ss -Htln 'src 127.0.0.1 and sport = :22')" ]; do
+  i=$((i + 1)); [ "$i" -lt 60 ] || { cat "$work/relay.log" "$work/sshd.log" >&2; fail "sshd and the relay did not start"; }; sleep 1
+done
+# The server's host key, pinned as the guide says: the name, then the first two words of the public key file.
+hostkey=$(cut -d' ' -f1,2 </etc/ssh/ssh_host_ed25519_key.pub)
+printf '%s %s\n' 127.0.0.4 "$hostkey" 127.0.0.1 "$hostkey" >"$machine2/.ssh/ctrlz-known"
+pull() {
+  "$bin/ctrlz-host" backup pull --from 127.0.0.4 --dir "$machine2/copy" --verify-key "$machine2/verify.pub" \
+    --key "$machine2/.ssh/ctrlz-pull" --known-hosts "$machine2/.ssh/ctrlz-known"
+}
+rc=0
+pull >"$work/pull-cut.log" 2>&1 || rc=$?
+cat "$work/pull-cut.log"
+want 1 "$rc" "a pull whose line is cut"
+[ -s "$machine2/cut" ] || { cat "$work/sshd.log" >&2; fail "the relay cut nothing, so the pull failed for another reason"; }
+grep -q 'pull: objects failed' "$work/pull-cut.log" || fail "the cut did not fall among the objects"
+[ -z "$(find "$machine2/copy" -mindepth 1 -print -quit)" ] || fail "the cut pull left something in the copy"
+[ ! -e "$ack" ] || fail "a pull that was cut was acknowledged"
+pull >"$work/pull.log" 2>&1 || { cat "$work/pull.log" "$work/sshd.log" >&2; fail "the pull run again after the cut failed"; }
+cat "$work/pull.log"
+# The copy is whole: the server's catalog files and objects, each byte for byte, and no other.
+repo_files() { (cd "$1" && find . -type f \( -name 'catalog-*.jsonl' -o -path './base/*' -o -path './wal/*' -o -path './clickhouse/*' -o -path './secrets/*' \) ! -name '.*' | sort); }
+repo_files /var/backups/ctrlz/repo >"$work/server.files"
+repo_files "$machine2/copy" >"$work/copy.files"
+cmp -s "$work/server.files" "$work/copy.files" || { diff "$work/server.files" "$work/copy.files" >&2 || true; fail "the copy and the repository hold different files"; }
+grep -q '^\./base/' "$work/copy.files" && grep -q '^\./wal/' "$work/copy.files" || fail "the copy holds no base or no WAL"
+while read -r f; do
+  cmp -s "/var/backups/ctrlz/repo/$f" "$machine2/copy/$f" || fail "the copy of $f differs from the repository's"
+done <"$work/copy.files"
+# What was acknowledged is the last line of the copy.
+n=$(cat "$machine2"/copy/catalog-*.jsonl | tail -n 1 | sed 's/^{"n":\([0-9]*\),.*/\1/')
+line=$(cat "$machine2"/copy/catalog-*.jsonl | tail -n 1)
+want "ack $n $(printf '%s' "$line" | sha256sum | cut -d' ' -f1)" "$(cat "$ack")" "the acknowledgement on the server"
+
+# What a thief of the second machine holds is its key. With it the server takes an acknowledgement and gives the repository, and nothing
+# else. A directory that the account itself may write is made inside the repository, so that a write the gate let through would succeed.
+echo "restore-e2e: the pull key does nothing else"
+writable=/var/backups/ctrlz/repo/e2e-writable
+install -d -m 0777 "$writable"
+echo keep >"$writable/keep"
+chmod 0644 "$writable/keep"
+runuser -u ctrlz-pull -- sh -c ': >/var/backups/ctrlz/repo/e2e-writable/own && rm /var/backups/ctrlz/repo/e2e-writable/own' \
+  || fail "the account cannot write the directory of the check, so a refused write would prove nothing"
+rsh="ssh -i $machine2/.ssh/ctrlz-pull -o BatchMode=yes -o IdentitiesOnly=yes -o UserKnownHostsFile=$machine2/.ssh/ctrlz-known -o StrictHostKeyChecking=yes"
+mkdir "$machine2/got"
+rsync --rsh="$rsh" ctrlz-pull@127.0.0.4:e2e-writable/keep "$machine2/got/" >"$work/read.log" 2>&1 \
+  || { cat "$work/read.log" >&2; fail "the account's own reading fails, so a refusal would prove nothing"; }
+cmp -s "$writable/keep" "$machine2/got/keep" || fail "the file that was read differs"
+rm "$machine2/got/keep"
+cp "$ack" "$work/ack.before"
+# A refusal by the server ends ssh with the command's status; 255 would be a connection that never got there.
+refused() { # what, then a command for ssh
+  what=$1
+  shift
+  rc=0
+  # shellcheck disable=SC2086
+  $rsh ctrlz-pull@127.0.0.4 "$@" </dev/null >"$work/refused.log" 2>&1 || rc=$?
+  { [ "$rc" != 0 ] && [ "$rc" != 255 ]; } || { cat "$work/refused.log" >&2; fail "$what: ssh exited $rc, want the server's refusal"; }
+}
+refused "a command" "touch $writable/planted"
+refused "a shell"
+refused "a command behind an ack" "ack 1 0; touch $writable/planted"
+refused "an ack with no hash" "ack 1 $writable/planted"
+rc=0
+rsync --rsh="$rsh" "$machine2/verify.pub" ctrlz-pull@127.0.0.4:e2e-writable/planted >"$work/refused.log" 2>&1 || rc=$?
+[ "$rc" != 0 ] || fail "the gate took a write"
+[ ! -e "$writable/planted" ] || fail "something the account was told to do was done"
+rc=0
+rsync --rsh="$rsh" ctrlz-pull@127.0.0.4:../../../../etc/hostname "$machine2/got/" >"$work/refused.log" 2>&1 || rc=$?
+[ "$rc" != 0 ] && [ -z "$(ls -A "$machine2/got")" ] || fail "the gate read outside the repository"
+# A read that asks the server to delete what it sent must leave the file where it was. It asks for the file of the directory that the
+# account may write, since the repository itself is not the account's to delete from, whatever the gate lets through.
+rsync --remove-source-files --rsh="$rsh" ctrlz-pull@127.0.0.4:e2e-writable/keep "$machine2/got/" >"$work/refused.log" 2>&1 || true
+[ -f "$writable/keep" ] || fail "a pull key removed a file of the server"
+rm -f "$machine2/got/keep"
+cmp -s "$ack" "$work/ack.before" || fail "a refused command changed the acknowledgement"
+# from=: the same key from another address is no key at all. sshd itself is asked here, without the relay, which would hide the
+# address; the same read from 127.0.0.1 shows that only the address makes the difference.
+rc=0
+rsync --rsh="$rsh -b 127.0.0.2" ctrlz-pull@127.0.0.1:e2e-writable/keep "$machine2/got/" >"$work/refused.log" 2>&1 || rc=$?
+[ "$rc" != 0 ] && [ ! -e "$machine2/got/keep" ] || fail "the key was taken from an address that from= does not name"
+rsync --rsh="$rsh" ctrlz-pull@127.0.0.1:e2e-writable/keep "$machine2/got/" >"$work/read.log" 2>&1 \
+  || { cat "$work/read.log" >&2; fail "the key is not taken from the address that from= names either"; }
+rm -rf "$writable"
+kill "$relay" "$(cat "$work/sshd.pid")"
+relay=
+rm -f "$work/sshd.pid"
+
 # Nothing of the server is left but the release tree, compose.env and the trust directory.
 new_server() {
   docker rm -f ctrlz-restore ctrlz-scratch ctrlz-rehearsal >/dev/null 2>&1 || true
@@ -353,9 +493,9 @@ new_ca() {
   done
 }
 new_server
-# The two commands of the guide.
+# The two commands of the guide, with the copy that the pull made.
 mkdir -p -m 0750 /var/backups/ctrlz/repo
-cp -r --update=none "$work/offsite/." /var/backups/ctrlz/repo/
+cp -r --update=none "$machine2/copy/." /var/backups/ctrlz/repo/
 restore_full new-end --verify-key "$work/verify.pub" --stale-facts mistake
 for t in sessions refresh_tokens admin_sessions; do
   want 0 "$(q "SELECT count(*) FROM ctrlz.$t WHERE revoked_at IS NULL;")" "open rows of $t after a restore with no facts"
@@ -535,6 +675,182 @@ has_history "$(new_timeline)" "the point restore"
 check_rows
 "$h" backup run wal
 "$h" backup run base
+
+# One customer's data brought back beside the live stack (`restore tenant`, p7-admin-ops 9.9, content/*/tech/restore.mdx), while
+# another customer is shown untouched. x and y are made alike, with the same names and patterns. y also removes things of its own
+# after each point that x goes back to: the copy only inserts and leaves a row that is still there, so a statement that lost the
+# tenant shows in y only by bringing back what y removed. It comes after every check that counts the three users of the seed.
+echo "restore-e2e: restore tenant"
+api customers
+x=$(api id --name x)
+y=$(api id --name y)
+xkeep=$(api id --name xkeep)
+xgone=$(api id --name xgone)
+xphone=$(api id --name xphone)
+
+# Every row of a tenant in every tenant table that the catalog of tables names, one line a row. The rows hold password hashes, so
+# they go to files of the work directory and only table names are ever printed.
+tenant_tables=$(awk '/^tenant:/ {f=1; next} /^[a-z]/ {f=0} f && /^  - / {print $2}' "$here/migrations/catalog/tables.yaml")
+echo "$tenant_tables" | grep -qx rules || fail "the list of tenant tables was not read"
+# The queries go through a file, so that one that fails stops the script: in a pipe into sort its status would be lost, and two
+# equally short lists would compare as equal.
+sorted_rows() { # file of queries, file of the rows
+  sql <"$1" >"$2.unsorted" || fail "a query of the rows of a tenant failed"
+  sort "$2.unsorted" >"$2"
+}
+rows_of() { # tenant id, file
+  for t in $tenant_tables; do
+    col=tenant_id
+    [ "$t" != tenants ] || col=id
+    echo "SELECT '$t|' || to_jsonb(r)::text FROM ctrlz.$t r WHERE r.$col = '$1';"
+  done >"$work/rows.sql"
+  sorted_rows "$work/rows.sql" "$2"
+}
+wait_for() { # what, a query that answers t once it holds
+  i=0
+  until [ "$(q "$2")" = t ]; do
+    i=$((i + 1)); [ "$i" -lt 90 ] || fail "waited too long for $1"; sleep 2
+  done
+}
+# The compiler and the workers have taken what a change of the tenant left for them, so its rows are no longer about to change.
+settled() { # tenant id
+  wait_for "the work of a tenant" "SELECT NOT EXISTS (SELECT 1 FROM ctrlz.policy_outbox WHERE tenant_id = '$1') AND NOT EXISTS (SELECT 1 FROM ctrlz.job_outbox WHERE tenant_id = '$1');"
+}
+# y as it is, in what the API answers it and then row by row, in that order because asking signs in, which writes rows.
+before_y() {
+  settled "$y"
+  api view --name y --out "$work/y.view"
+  rows_of "$y" "$work/y.rows"
+  for t in tenants users profiles rules endpoints; do
+    grep -q "^$t|" "$work/y.rows" || fail "the other customer has no row of $t: its comparison would prove nothing"
+  done
+}
+unchanged_y() { # after what
+  rows_of "$y" "$work/y.rows.now"
+  cmp -s "$work/y.rows" "$work/y.rows.now" || {
+    diff "$work/y.rows" "$work/y.rows.now" | sed -n 's/^[<>] \([a-z_0-9]*\)|.*/\1/p' | sort | uniq -c >&2
+    fail "$1: rows of the other customer changed, in the tables above"
+  }
+  api view --name y --out "$work/y.view.now"
+  cmp -s "$work/y.view" "$work/y.view.now" || fail "$1: the API answers the other customer differently"
+}
+identity_of() { q "SELECT resolver_id || ' ' || coalesce(encode(doh_token_hash, 'hex'), '-') FROM ctrlz.endpoints WHERE tenant_id = '$x' AND id = '$xphone';"; }
+
+settled "$x"
+api view --name x --out "$work/x.view"
+old_identity=$(identity_of)
+# A base just before the points of this part, so that each scratch recovery replays little.
+"$h" backup run base
+archive
+sleep 2
+before_loss=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+sleep 2
+api lose
+api lose --name y
+settled "$x"
+archive
+before_y
+
+# The command of the guide. Its exit and its words are the caller's to judge.
+restore_of_x() { # log name, the point, then the flags
+  log=$1
+  point_of_x=$2
+  shift 2
+  rc=0
+  "$h" restore tenant --tenant "$x" --to "$point_of_x" --identity "$identity" "$@" >"$work/$log.log" 2>&1 || rc=$?
+  cat "$work/$log.log"
+}
+refused_restore() { # log name, words of the refusal, then as restore_of_x from the point on
+  words=$2
+  name=$1
+  shift 2
+  restore_of_x "$name" "$@"
+  want 1 "$rc" "restore tenant ($name)"
+  grep -qF -- "$words" "$work/$name.log" || fail "restore tenant ($name) does not say: $words"
+}
+# Nothing of a scratch is left, neither the container, the plain data directory, the staging schema nor the dump.
+no_scratch_left() {
+  want 0 "$(docker ps -aq --filter name=ctrlz-scratch | wc -l)" "containers of the scratch recovery"
+  want 0 "$(q "SELECT count(*) FROM pg_namespace WHERE nspname = 'tenant_extract';")" "the staging schema in the live database"
+  want "" "$(find /var/lib/ctrlz-ops -name 'tenant-stage-*' -o -name '*.tenant-scratch' -o -name tenant-restore.json)" "files of a tenant restore"
+}
+
+refused_restore no-only "needs --only" "$before_loss"
+rows_of "$x" "$work/x.rows"
+restore_of_x dry "$before_loss" --only "endpoint:$xphone" --only "profile:$xgone" --only "rules:$xkeep" --dry-run
+want 0 "$rc" "restore tenant --dry-run"
+grep -q 'dry run: nothing was changed' "$work/dry.log" || fail "the dry run does not say that it changed nothing"
+rows_of "$x" "$work/x.rows.now"
+cmp -s "$work/x.rows" "$work/x.rows.now" || fail "the dry run changed rows of the tenant"
+restore_of_x only "$before_loss" --only "endpoint:$xphone" --only "profile:$xgone" --only "rules:$xkeep"
+want 0 "$rc" "restore tenant --only"
+grep -q 'the copy is committed' "$work/only.log" || fail "restore tenant does not say that it committed"
+grep -q '^1 Endpoints were rotated' "$work/only.log" || fail "the restored endpoint was not rotated"
+no_scratch_left
+want hard_disabled "$(q "SELECT admin_state FROM ctrlz.endpoints WHERE tenant_id = '$x' AND id = '$xphone';")" "the restored endpoint"
+new_identity=$(identity_of)
+[ "${new_identity%% *}" != "${old_identity%% *}" ] || fail "the restored endpoint has its old resolver id"
+[ "${new_identity#* }" = - ] || [ "${new_identity#* }" != "${old_identity#* }" ] || fail "the restored endpoint has its old token"
+want 1 "$(q "SELECT count(*) FROM ctrlz.audit_log WHERE action = 'tenant.restore' AND target = 'tenant:$x';")" "the audit row of the tenant restore"
+want 1 "$(q "SELECT count(*) FROM ctrlz.notifications WHERE tenant_id = '$x' AND kind = 'tenant_restored';")" "the notice to the tenant"
+unchanged_y "restore tenant --only"
+api back --before "$work/x.view"
+
+# An erased account. The seven days of its grace cannot be waited for, so the time of its deletion is moved back past them; the purge
+# itself is the worker's own.
+echo "restore-e2e: restore tenant --undo-erasure"
+settled "$x"
+ids_of_x() { # file
+  for t in users profiles rule_folders rules endpoints; do
+    echo "SELECT '$t|' || id FROM ctrlz.$t WHERE tenant_id = '$x';"
+  done >"$work/ids.sql"
+  sorted_rows "$work/ids.sql" "$1"
+}
+ids_of_x "$work/x.ids"
+archive
+sleep 2
+before_erase=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+sleep 2
+api erase
+api lose-again --name y
+settled "$x"
+q "UPDATE ctrlz.tenants SET deleted_at = deleted_at - interval '169 hours' WHERE id = '$x' AND status = 'deleting';" >/dev/null
+# The worker's account job runs when the worker starts and every ten minutes after: a restart with its lease dropped runs it now.
+# It takes two runs, one to note what the nodes must have applied and one to purge.
+account_job() {
+  dc stop worker >/dev/null 2>&1 || fail "the worker did not stop"
+  q "DELETE FROM ctrlz.leases WHERE name = 'account_purge';" >/dev/null
+  dc start worker >/dev/null 2>&1 || fail "the worker did not start"
+}
+account_job
+wait_for "the purge sequence of the ending account" "SELECT NOT EXISTS (SELECT 1 FROM ctrlz.tenants WHERE id = '$x' AND purge_seq IS NULL);"
+account_job
+wait_for "the purge of the account" "SELECT NOT EXISTS (SELECT 1 FROM ctrlz.tenants WHERE id = '$x');"
+want 0 "$(q "SELECT count(*) FROM ctrlz.users WHERE tenant_id = '$x';")" "the users of the erased account"
+want 1 "$(q "SELECT count(*) FROM ctrlz.account_erasures WHERE tenant_id = '$x' AND undone_at IS NULL;")" "the record of the erasure"
+archive
+before_y
+
+refused_restore erased "restoring it needs --undo-erasure" "$before_erase"
+refused_restore erased-only "--only is for a tenant that exists" "$before_erase" --undo-erasure user_request --only "profile:$xkeep"
+# No SMS gateway is set up on this stack, so the account could not be signed in to: the run stops until the operator says so.
+refused_restore erased-no-sign-in "--accept-no-sign-in" "$before_erase" --undo-erasure user_request
+want 0 "$(q "SELECT count(*) FROM ctrlz.tenants WHERE id = '$x';")" "the erased account after the refusals"
+restore_of_x undo "$before_erase" --undo-erasure user_request --accept-no-sign-in
+want 0 "$rc" "restore tenant --undo-erasure"
+grep -q 'mode new' "$work/undo.log" || fail "the erased account was not brought back whole"
+grep -q '^2 Endpoints were rotated' "$work/undo.log" || fail "the two endpoints of the account were not rotated"
+no_scratch_left
+want active "$(q "SELECT status FROM ctrlz.tenants WHERE id = '$x';")" "the account that came back"
+ids_of_x "$work/x.ids.now"
+cmp -s "$work/x.ids" "$work/x.ids.now" || fail "the users, profiles, folders, rules and endpoints that came back are not those that were erased"
+want 0 "$(q "SELECT count(*) FROM ctrlz.users WHERE tenant_id = '$x' AND (password_hash IS NOT NULL OR totp_secret_ct IS NOT NULL);")" "proofs of a person that came back"
+want 0 "$(q "SELECT count(*) FROM ctrlz.endpoints WHERE tenant_id = '$x' AND admin_state <> 'hard_disabled';")" "endpoints that came back switched on"
+want 0 "$(q "SELECT count(*) FROM ctrlz.account_erasures WHERE tenant_id = '$x' AND undone_at IS NULL;")" "the erasure left open"
+want 2 "$(q "SELECT count(*) FROM ctrlz.audit_log WHERE action = 'tenant.restore' AND target = 'tenant:$x';")" "the audit rows of the two tenant restores"
+unchanged_y "restore tenant --undo-erasure"
+api returned
+"$h" backup run wal
 
 # The key commands of the host (p7-admin-ops 10.10.9), on the restored stack.
 echo "restore-e2e: the key commands"

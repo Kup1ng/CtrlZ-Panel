@@ -6,4 +6,5 @@ export function leakPatterns(
   noopText: string,
   tokensText?: string,
   bearerText?: string,
+  adminText?: string,
 ): {fixed: string[]; regex: string[]; records: number; tokens: number; bearers: number};
