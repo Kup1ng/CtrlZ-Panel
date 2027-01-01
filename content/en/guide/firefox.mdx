@@ -1,0 +1,19 @@
+# Firefox \{#firefox\}
+
+Firefox has its own DNS over HTTPS. You give it the DoH address of your Endpoint and choose the strictest mode.
+
+## Before you start \{#before-you-start\}
+
+- You have an Endpoint. The DoH address is filled in for the Endpoint you choose.
+- This protects the browser only. Other apps on the device keep using the DNS of the system, so also set up the device, or the router.
+- Firefox on a managed computer can be set by a policy. **Firefox policy** in Automatic setup gives it.
+
+## Steps \{#steps\}
+
+<SetupSteps platform="firefox" />
+
+## After you finish \{#after-you-finish\}
+
+Choose Max Protection. The other modes let Firefox fall back to the DNS of the network when the encrypted server does not answer, which sends your questions outside your Profile.
+
+Run the [setup check](/docs/guide/check-your-setup). If nothing works, read [Nothing loads](/docs/guide/nothing-loads).
