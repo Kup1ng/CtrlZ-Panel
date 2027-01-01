@@ -1,0 +1,63 @@
+# Change the domain \{#change-the-domain\}
+
+You can change the DNS zone, the host of the panel and the host of the admin app. Saving a new DNS zone in the admin app starts the transition at once: setup values and links show the new zone, and the nodes answer for both zones with a certificate for each. The panel host, the admin host and their certificates wait for a step on the server, and the old hosts keep serving until then. The names below are examples.
+
+## What you can change \{#fields\}
+
+| Field | Meaning |
+|---|---|
+| DNS zone | The zone the nodes answer for. It starts with the prefix the form shows and holds a domain of your own. |
+| Panel host | Where customers sign in. Empty means no change. |
+| Admin host | Where the admin app is. Empty means no change. |
+| Transition, in days | For this long the nodes answer for the old zone too. After it, a device that still holds the old name stops working until it is set up again. |
+
+The panel host and the admin host must differ, and neither may be the zone or a name under it, because the names of the zone belong to the nodes.
+
+The claim link of an Endpoint is on a name of its own, `verify.` and your domain. It comes from the panel host: `panel.example.com` gives `verify.example.com`, and `cp.example.com` gives `verify.cp.example.com`. The install and the command below set it, so you do not type it, and the admin host cannot be that name. Give it an A record to the panel server, and no AAAA record.
+
+The passkey RP ID is not changed here. Change it on the [Settings page](/settings). Once a new panel host is applied, passkey sign-in follows it by itself, as long as the new host is the RP ID or a name under it. If it is not, no passkey works until you set an RP ID that covers the new host. The Domain page and the Settings page warn about it, passkeys added before must be added again, and a user who signs in only with a passkey cannot sign in until you do it.
+
+## Save the change \{#save\}
+
+<Steps>
+
+1. Open the [Domain page](/domain).
+2. Read "What this change touches". It counts the Endpoints and the Apple profiles that already point at the old zone.
+3. Fill the fields and press "Save the domain". While a transition runs, the zone cannot change again.
+4. A new zone is live now: setup values and links use it, and the nodes answer for both zones. The page says "Apply pending" for the panel host, the admin host and their certificates. The old hosts keep serving until the next part is done.
+
+</Steps>
+
+If the panel issues the certificates of its own hosts, a new zone also needs new records at your registrar: point the three `_acme-challenge` CNAME records at the new zone. The CAA records name no zone and stay. After a change of the panel or admin host, remove the CNAME records of the old names first and their CAA records only after that: the panel watches the present hosts only, and a CNAME left without CAA records lets whoever holds a node get a certificate of the old name. See [the panel, admin and claim page hosts](/docs/tech/certificates#web-hosts).
+
+## Apply it on the server \{#apply\}
+
+The page shows this command and a Copy button. Run it on the server that runs the panel:
+
+```
+sudo sh /opt/ctrlz/current/scripts/domain-apply.sh
+```
+
+It does the following.
+
+<Steps>
+
+1. A one-shot `domain-apply` picks the hosts and certificates, writes the certificates and the web server snippets, and prints the new environment file. It changes no database row.
+2. The script checks that output and puts it in place of the environment file of the stack. On a server installed from a release that file is `/etc/ctrlz/compose.env`, and the old one is kept as `compose.env.prev` beside it. In a source checkout it is `deploy/compose/.env`, and the old one is kept as `.env.prev`.
+3. `domain-apply --commit` checks the new file and records what is applied. If it refuses, the old file is put back.
+4. Caddy, the panel web part, the API and the admin are recreated together. The hub and the worker, which also read the panel and admin names, are recreated too if their settings changed.
+5. `domain-apply --prune` removes the files nothing reads any more, the old host's private key among them. A failure here is only reported.
+
+</Steps>
+
+It is safe to run again: if it says the run did not finish, run it again. The stack must be up. It takes the host lock, waits ten seconds for it, and ends with the name of the holder if it cannot. While a restore is open it refuses.
+
+## The hourly certificate step \{#timer\}
+
+A renewed certificate reaches the web server through a timer, `ctrlz-cert-apply`. It runs every hour from `/opt/ctrlz/current`. The command of the timer is:
+
+```
+sh /opt/ctrlz/current/scripts/domain-apply.sh --certs-only --lock-wait=7200
+```
+
+`--certs-only` touches no host and no environment file. For hosts that are already applied, it picks the certificates again, and restarts the web server only if a file changed. `--lock-wait=7200` lets it wait up to two hours for the host lock, because a backup run can hold it. See [Certificates](/docs/tech/certificates) for what the admin app shows.
