@@ -1,0 +1,27 @@
+[Unit]
+Description=CtrlZ panel host firewall, boot load (fallback table first, then firewall.nft, with a policy check after it)
+Documentation=file:///etc/ctrlz/README-firewall
+DefaultDependencies=no
+After=local-fs.target
+Before=network-pre.target ctrlz-firewall.service
+Wants=network-pre.target
+
+# Nothing but nft and grep runs here, so a tool that is missing, half replaced or crashing still leaves a table loaded (p6-ops 9.5).
+# Three steps. (1) The fallback table (SSH only, policy drop) goes in first, so the host is never open between this unit and the
+# main file. (2) firewall.nft replaces it in one atomic transaction; a file that does not load changes nothing, and the fallback
+# stays. (3) `nft -f` also succeeds for a zero-length file and for one cut off after its leading `table ... / delete table ...`
+# lines, which load no table at all (round 5 finding), so the ExecStartPost line asks nft for both chains of both tables and loads
+# the fallback again when one is missing or does not drop by policy. Docker only starts after ctrlz-firewall.service, whose own
+# load goes through fw-load and fails the same way.
+# This unit takes no /run/ctrlz-firewall.lock: it runs in sysinit.target, before the timer, Docker and every other holder of that
+# lock can exist, and nothing but nft and grep may stand between boot and a loaded table. Do not restart it on a running host.
+# No ExecStop: stopping this unit never removes a table. In ExecStart text `$$` is a single `$` to the shell.
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=-/usr/sbin/nft -f /usr/local/lib/ctrlz/firewall-fallback.nft
+ExecStart=-/usr/sbin/nft -f /etc/ctrlz/firewall.nft
+ExecStartPost=/bin/sh -c 'for t in ctrlz ctrlz_panel; do for c in input forward; do /usr/sbin/nft list chain inet $$t $$c 2>/dev/null | /usr/bin/grep -q "policy drop;" || { echo "ctrlz-firewall-boot: inet $$t $$c has no policy drop after firewall.nft, loading the fallback table" >&2; exec /usr/sbin/nft -f /usr/local/lib/ctrlz/firewall-fallback.nft; }; done; done'
+
+[Install]
+WantedBy=sysinit.target
