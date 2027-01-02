@@ -1,0 +1,90 @@
+#!/bin/sh
+# Loads the panel host firewall and proves that a closed table is what is loaded (p6-ops 9.5, round 5). Hand-made until P6's
+# `ctrlz firewall apply` does it; installed at /usr/local/lib/ctrlz/fw-load (root, 0755).
+#
+# Why it exists: `nft -f FILE` succeeds for a file that is empty and for one cut off after its leading `table ... / delete table ...`
+# lines. The first loads nothing and the second deletes both tables and creates none, so "the load succeeded" did not mean "a table
+# is loaded", and the host (what else it runs, chrony, the hub door) faced the internet open. Every load of the file,
+# by Docker's ExecStartPre, by ctrlz-firewall.service, by the drift check and by the rollback, therefore ends in `verify`.
+#
+#   fw-load main      load firewall.nft, then verify. When the file does not load, or loads and leaves no closed table, put a closed
+#                     table back (`repair`) and exit 1, so that Docker stays down and the unit fails. Takes the lock itself.
+#   fw-load repair    load the last confirmed copy (firewall.good.nft), else keep a table that is already closed, else load the
+#                     fallback table. Prints good, kept or fallback; exit 1 when nothing closed could be loaded.
+#   fw-load verify    exit 0 when both tables have policy drop on input and forward and accept TCP 22 on input.
+#   fw-load lockfile  make /run/ctrlz-firewall.lock a regular file of root, mode 0600 (see lockfile below).
+#
+# `main` and `repair` hold /run/ctrlz-firewall.lock for their whole run (45 s to take it, 30 s to run) unless CZFW_LOCKED is set, which
+# a caller that already holds the lock on its own descriptor sets (fw-tools.sh, ctrlz-firewall-check). A child that opened the lock
+# file again would wait for its own parent for ever, so the marker is not optional there.
+# Only nft, grep, stat, flock and timeout run here. The CZFW_* names below are test hooks (a network namespace and temporary files);
+# no unit sets them.
+set -u
+NFT="/usr/bin/timeout -k 2 15 /usr/sbin/nft"
+LIVE=${CZFW_LIVE:-/etc/ctrlz/firewall.nft}
+GOOD=${CZFW_GOOD:-/var/lib/ctrlz-host/firewall.good.nft}
+FALLBACK=${CZFW_FALLBACK:-/usr/local/lib/ctrlz/firewall-fallback.nft}
+LOCK=${CZFW_LOCK:-/run/ctrlz-firewall.lock}
+
+# A table is closed when both of its base chains drop by policy and its input chain still lets TCP 22 in (a table with policy drop
+# and no way in would cut the operator off, which is as bad as an open one for the repair that must follow). Fixed words only: the
+# nft listing is never printed.
+tbl_ok() {
+  for c in input forward; do
+    $NFT list chain inet "$1" "$c" 2>/dev/null | /usr/bin/grep -q 'policy drop;' || return 1
+  done
+  $NFT list chain inet "$1" input 2>/dev/null | /usr/bin/grep -Eq 'tcp dport[^;]*[^0-9]22([^0-9]|$)'
+}
+verify() {
+  for t in "$@"; do tbl_ok "$t" || { echo "ctrlz-fw-load: inet $t is missing, or has no policy drop on input or forward, or does not accept TCP 22" >&2; return 1; }; done
+}
+
+# The lock file must be root's, 0600: flock(2) needs no write access, so a world-readable file lets any local process (networkd,
+# rsyslogd, polkitd, chronyd run outside containers) hold the lock for ever and stall every load, the rollback excepted. A file
+# that is anything else (another owner or mode, a link, a directory) is replaced; a descriptor that someone holds on the old inode
+# locks nothing on the new one. /run is root's, so no other user can put a file there.
+lockfile() {
+  if [ -f "$LOCK" ] && [ ! -L "$LOCK" ] && [ "$(/usr/bin/stat -c '%u:%a' "$LOCK")" = "0:600" ]; then return 0; fi
+  /usr/bin/rm -rf "$LOCK"
+  ( umask 077; set -C; : > "$LOCK" ) || { echo "ctrlz-fw-load: cannot create $LOCK" >&2; return 1; }
+}
+
+repair() {
+  if [ -f "$GOOD" ] && $NFT -c -f "$GOOD" 2>/dev/null && $NFT -f "$GOOD" 2>/dev/null && verify ctrlz ctrlz_panel 2>/dev/null; then
+    echo good; return 0
+  fi
+  # No usable confirmed copy. A table that is closed and loaded is better than the fallback, which holds SSH only (and no bridge row).
+  if tbl_ok ctrlz_panel || tbl_ok ctrlz; then echo kept; return 0; fi
+  if [ -f "$FALLBACK" ] && $NFT -f "$FALLBACK" 2>/dev/null && tbl_ok ctrlz_panel; then echo fallback; return 0; fi
+  return 1
+}
+
+# Static test first: a file with fewer than four base chains that say `policy drop` (input and forward of two tables) cannot give
+# two closed tables, whatever `nft -f` says about it. It is not loaded at all, so a file that sets a policy to accept never opens
+# the host even for a moment, and a damaged file fails Docker's start even while the tables in the kernel are still the good ones.
+live_whole() { [ -f "$LIVE" ] && [ "$(/usr/bin/grep -Ec '^[[:space:]]*type filter hook .*policy drop;' "$LIVE")" -ge 4 ]; }
+
+main() {
+  # Error text of nft is dropped on purpose: it quotes lines of the file. `nft -c -f` shows it to an operator.
+  if live_whole && $NFT -f "$LIVE" 2>/dev/null && verify ctrlz ctrlz_panel; then return 0; fi
+  echo "ctrlz-fw-load: $LIVE does not load, or loads and leaves no closed table; putting a closed table back" >&2
+  how=$(repair) || { echo "ctrlz-fw-load: no closed table could be loaded" >&2; return 1; }
+  echo "ctrlz-fw-load: loaded table: $how" >&2
+  return 1
+}
+
+cmd=${1:-}
+case $cmd in
+main|repair)
+  if [ -z "${CZFW_LOCKED:-}" ]; then
+    lockfile || exit 1
+    CZFW_LOCKED=1 exec /usr/bin/flock -w 45 -E 75 -o "$LOCK" /usr/bin/timeout -k 5 30 "$0" "$@"
+  fi ;;
+esac
+case $cmd in
+main) main ;;
+repair) repair ;;
+verify) verify ctrlz ctrlz_panel ;;
+lockfile) lockfile ;;
+*) echo "usage: fw-load main|repair|verify|lockfile" >&2; exit 2 ;;
+esac
